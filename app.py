@@ -15,7 +15,10 @@ from flask import (
 from flask_sqlalchemy import SQLAlchemy
 
 app = Flask(__name__)
-app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///production.db"
+# URI можно переопределить через окружение (тесты используют отдельную БД)
+app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
+    "UMT_DATABASE_URL", "sqlite:///production.db"
+)
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SECRET_KEY"] = "production-calculator-2024"
 

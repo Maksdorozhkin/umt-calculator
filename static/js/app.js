@@ -5,6 +5,10 @@ let productCache = [];
 //  (PWA) Реализация работы как приложения
 const OFFLINE_QUEUE_KEY = "umt_offline_queue";
 
+// Таймаут GET-запросов: «дырявая» сеть (долгий DNS, captive portal) не должна
+// вешать UI — по таймауту вызывающий код упадёт в localStorage-кэш.
+const GET_TIMEOUT_MS = 5000;
+
 // === localStorage кэш для офлайн-работы ===
 const CACHE_PRODUCTS_KEY = "umt_products_cache";
 const CACHE_MACHINE_PRODUCT_KEY = "umt_machine_product_cache";
@@ -24,6 +28,15 @@ async function customFetch(url, options = {}) {
   const method = options.method || "GET";
   const isWrite = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
 
+  // Таймаут ставим только на GET. Для WRITE прерывать запрос опасно:
+  // сервер мог его обработать, а очередь офлайн дублирует запрос.
+  let timer = null;
+  if (!isWrite) {
+    const ctrl = new AbortController();
+    timer = setTimeout(() => ctrl.abort(), GET_TIMEOUT_MS);
+    options = { ...options, signal: ctrl.signal };
+  }
+
   try {
     const response = await fetch(url, options);
     // Если ответ OK — при WRITE-запросе удаляем дубликаты из очереди
@@ -32,7 +45,7 @@ async function customFetch(url, options = {}) {
     }
     return response;
   } catch (err) {
-    if (!isWrite) throw err; // GET — пробрасываем ошибку (SW справится)
+    if (!isWrite) throw err; // GET — пробрасываем ошибку (SW или кэш справятся)
 
     // Офлайн при POST/DELETE — сохраняем в очередь
     const entry = {
@@ -55,6 +68,8 @@ async function customFetch(url, options = {}) {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -188,19 +203,30 @@ function setCachedDowntimes(cache) {
 
 //  INIT
 document.addEventListener("DOMContentLoaded", function () {
-  loadProductCache().then(() => {
-    setupTabs();
-    setupDowntimeSelectors();
-    setupShiftBalance();
-    setupProductForms();
-    setupTapeForm();
-    setupAutocomplete();
-    setupReferencePanel();
-    setupItemsCalculator();
-    updateShiftDisplay();
-    setInterval(updateShiftDisplay, 60000);
-    loadInitialData();
-  });
+  // Справочник из localStorage — сразу, чтобы UI инициализировался офлайн.
+  productCache = getCachedProducts();
+
+  setupTabs();
+  setupDowntimeSelectors();
+  setupShiftBalance();
+  setupProductForms();
+  setupTapeForm();
+  setupAutocomplete();
+  setupReferencePanel();
+  setupItemsCalculator();
+  updateShiftDisplay();
+  setInterval(updateShiftDisplay, 60000);
+
+  // Данные берём из кэшей (off-line safe), обновление с сервера — в фоне.
+  // Раньше весь init ждал ответа от сервера: при слабой сети интерфейс
+  // не инициализировался вообще.
+  loadInitialData();
+  loadProductCache();
+
+  // Очередь офлайн-запросов, оставшаяся с прошлой сессии
+  if (getOfflineQueue().length > 0) {
+    replayOfflineQueue();
+  }
 });
 
 // Определение смены (новая функция до 8:00)
@@ -1804,6 +1830,10 @@ document.addEventListener("DOMContentLoaded", () => {
   let startY = 0;
   let pulling = false;
   let refreshing = false;
+  // Реальная дистанция тяги. Отдельно от высоты оверлея: высота визуально
+  // ограничена 80px, а порог срабатывания — 100px, поэтому по высоте
+  // условие «дотянули» не выполнилось никогда.
+  let pullDistance = 0;
   const THRESHOLD = 100;
 
   document.addEventListener(
@@ -1822,6 +1852,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!pulling || window.scrollY > 0 || refreshing) return;
       const dy = e.touches[0].clientY - startY;
       if (dy > 20) {
+        pullDistance = dy;
         ptrOverlay.classList.add("active");
         ptrOverlay.style.height = Math.min(dy, 80) + "px";
         if (pullHint) pullHint.classList.add("hidden");
@@ -1842,8 +1873,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("touchend", () => {
     if (!pulling || refreshing) return;
     pulling = false;
-    const currentHeight = parseInt(ptrOverlay.style.height) || 0;
-    if (currentHeight >= THRESHOLD) {
+    const reached = pullDistance >= THRESHOLD;
+    pullDistance = 0;
+
+    if (reached) {
       // Фаза обновления: спиннер + текст
       refreshing = true;
       ptrOverlay.classList.add("active");
@@ -1851,9 +1884,10 @@ document.addEventListener("DOMContentLoaded", () => {
       ptrOverlay.style.height = "48px";
       if (ptrText) ptrText.textContent = "Обновление…";
 
-      // Запоминаем и перезагружаем
+      // Запоминаем и перезагружаем. Небольшая пауза, чтобы спиннер
+      // реально успел показаться: без неё reload выглядит как «ничего не произошло».
       sessionStorage.setItem("ptr_refreshed", "true");
-      window.location.reload();
+      setTimeout(() => window.location.reload(), 250);
     } else {
       // Не дотянули — плавно скрываем
       ptrOverlay.classList.remove("active");
@@ -2060,33 +2094,21 @@ if ("serviceWorker" in navigator) {
         );
 
         // Слушаем появление нового сервис-воркера
-        reg.addEventListener("updatefound", () => {
-          const newWorker = reg.installing;
-          if (!newWorker) return;
-
-          newWorker.addEventListener("statechange", () => {
-            // Если новый SW скачался и установился
-            if (
-              newWorker.state === "installed" &&
-              navigator.serviceWorker.controller
-            ) {
-              if (
-                confirm(
-                  "Доступно обновление калькулятора! Перезагрузить страницу?",
-                )
-              ) {
-                window.location.reload();
-              }
-            }
-          });
-        });
+        // (перезагрузка — в обработчике controllerchange ниже)
       })
       .catch((err) => console.error("Ошибка регистрации SW:", err));
   });
 
   // Обработка фонового обновления
   let refreshing = false;
+  // При первой установке SW делает clients.claim() и тоже вызывает
+  // controllerchange — перезагружать страницу из-за этого не нужно.
+  let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) {
+      hadController = true;
+      return;
+    }
     if (!refreshing) {
       refreshing = true;
       window.location.reload();

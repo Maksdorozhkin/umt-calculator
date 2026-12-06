@@ -1,6 +1,11 @@
 // Инкрементируйте версию при КАЖДОМ изменении кода (v1 -> v2 -> v3)
-const CACHE_NAME = "umt-v3.24";
-const STATIC_CACHE = "umt-static-v3.24";
+const CACHE_NAME = "umt-v3.25";
+const STATIC_CACHE = "umt-static-v3.25";
+
+// Сколько ждать сеть, прежде чем отдавать кэш. Без этого «дырявый» интернет
+// (долгий DNS, точка доступа без выхода) вешает загрузку страницы: fetch
+// не падает сразу, а висит до сетевого таймаута браузера.
+const NETWORK_TIMEOUT_MS = 3000;
 
 // ── Assets to precache (ВНИМАНИЕ: '/sw.js' отсюда УДАЛЕН!) ──
 const PRECACHE_URLS = [
@@ -16,7 +21,18 @@ const PRECACHE_URLS = [
 self.addEventListener("install", (event) => {
   console.log("[SW] install");
   event.waitUntil(
-    caches.open(STATIC_CACHE).then((cache) => cache.addAll(PRECACHE_URLS)),
+    caches.open(STATIC_CACHE).then(async (cache) => {
+      // cache.addAll отменил бы всю установку из-за одной ошибки: SW остался бы
+      // неустановленным, и офлайн-режим не работал бы вовсе. Кэшируем поштучно.
+      const results = await Promise.allSettled(
+        PRECACHE_URLS.map((u) => cache.add(u)),
+      );
+      results.forEach((r, i) => {
+        if (r.status === "rejected") {
+          console.warn("[SW] precache failed:", PRECACHE_URLS[i], r.reason);
+        }
+      });
+    }),
   );
   self.skipWaiting(); // Принудительно активируем новый SW сразу
 });
@@ -66,11 +82,22 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(staleWhileRevalidateStatic(event.request));
 });
 
+// ── fetch c таймаутом ────────────────────────────────
+// Сеть «не отвечает» и сеть «не доступна» — для офлайна одно и то же:
+// должны как можно быстрее уходить в кэш.
+function fetchWithTimeout(request, ms = NETWORK_TIMEOUT_MS) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(request, { signal: ctrl.signal }).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
 // ── Strategy: Network-First (API) ──────────────────────
 async function networkFirstApi(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
-    const fresh = await fetch(request);
+    const fresh = await fetchWithTimeout(request);
     if (fresh.ok) {
       cache.put(request, fresh.clone());
     }
@@ -89,7 +116,7 @@ async function networkFirstApi(request) {
 async function networkFirstHtml(request) {
   const cache = await caches.open(STATIC_CACHE);
   try {
-    const fresh = await fetch(request);
+    const fresh = await fetchWithTimeout(request);
     if (fresh.ok) {
       cache.put(request, fresh.clone());
     }

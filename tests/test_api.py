@@ -1,0 +1,292 @@
+"""Тесты HTTP API: продукты, станки, простои, расчёт ленты, служебные маршруты."""
+import unittest
+from datetime import datetime
+
+from tests.base import DbTestCase  # важно: импорт до app (задаёт тестовую БД)
+import app as app_module  # noqa: E402
+
+
+class ProductApiTests(DbTestCase):
+    def payload(self, name="Стакан 250", cav=4, cycles=2.0, box=10, pallet=50):
+        return {
+            "name": name,
+            "cavitations": cav,
+            "cycles_per_minute": cycles,
+            "pieces_per_box": box,
+            "boxes_per_pallet": pallet,
+        }
+
+    def test_create_then_list(self):
+        r = self.client.post("/api/products", json=self.payload())
+        self.assertEqual(r.status_code, 200)
+        body = r.get_json()
+        self.assertTrue(body["success"])
+        self.assertFalse(body["updated"])
+
+        items = self.client.get("/api/products").get_json()
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["name"], "Стакан 250")
+        self.assertEqual(items[0]["cavitations"], 4)
+
+    def test_upsert_by_name(self):
+        first = self.client.post("/api/products", json=self.payload()).get_json()
+        second = self.client.post(
+            "/api/products", json=self.payload(name="Стакан 250", cav=6)
+        ).get_json()
+
+        self.assertTrue(second["updated"])
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(
+            self.client.get(f"/api/products/{first['id']}").get_json()["cavitations"], 6
+        )
+
+    def test_empty_name_rejected(self):
+        r = self.client.post("/api/products", json=self.payload(name="   "))
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(r.get_json()["success"])
+        self.assertEqual(app_module.Product.query.count(), 0)
+
+    def test_numeric_strings_are_coerced(self):
+        """Строки в числовых полях SQLAlchemy приводит к числам."""
+        self.client.post(
+            "/api/products",
+            json=self.payload(cav="4", cycles="2.5", box="10", pallet="50"),
+        )
+        p = app_module.Product.query.one()
+        self.assertEqual((p.cavitations, p.cycles_per_minute), (4, 2.5))
+
+    @unittest.expectedFailure
+    def test_missing_fields_return_400(self):
+        """БАГ: нет обязательных полей → KeyError → 500 вместо 400."""
+        r = self.client.post("/api/products", json={"name": "Без полей"})
+        self.assertEqual(r.status_code, 400)
+
+    @unittest.expectedFailure
+    def test_non_positive_values_rejected(self):
+        """БАГ: pieces_per_box=0 проходит, потом /api/calculate падает (ZeroDivisionError)."""
+        r = self.client.post("/api/products", json=self.payload(box=0))
+        self.assertEqual(r.status_code, 400)
+
+        self.assign(1, app_module.Product.query.one().id)
+        self.assertEqual(self.client.get("/api/calculate/1").status_code, 400)
+
+    def test_get_missing_product_404(self):
+        self.assertEqual(self.client.get("/api/products/999").status_code, 404)
+
+    def test_delete_removes_machine_links(self):
+        p = self.make_product()
+        self.assign(3, p.id)
+
+        r = self.client.delete(f"/api/products/{p.id}")
+        self.assertTrue(r.get_json()["success"])
+        self.assertEqual(app_module.Product.query.count(), 0)
+        self.assertEqual(app_module.MachineProduct.query.count(), 0)
+
+    def test_delete_missing_product_404(self):
+        r = self.client.delete("/api/products/999")
+        self.assertEqual(r.status_code, 404)
+        self.assertFalse(r.get_json()["success"])
+
+
+class MachineApiTests(DbTestCase):
+    def test_assign_and_read(self):
+        p = self.make_product()
+        r = self.client.post("/api/machine/1/product", json={"product_id": p.id})
+        self.assertTrue(r.get_json()["success"])
+
+        body = self.client.get("/api/machine/1/product").get_json()
+        self.assertEqual(body["id"], p.id)
+        self.assertEqual(body["name"], p.name)
+
+    def test_reassign_overwrites(self):
+        p1 = self.make_product(name="A")
+        p2 = self.make_product(name="B")
+        self.client.post("/api/machine/2/product", json={"product_id": p1.id})
+        self.client.post("/api/machine/2/product", json={"product_id": p2.id})
+
+        self.assertEqual(app_module.MachineProduct.query.count(), 1)
+        self.assertEqual(
+            self.client.get("/api/machine/2/product").get_json()["id"], p2.id
+        )
+
+    def test_unassign(self):
+        p = self.make_product()
+        self.assign(4, p.id)
+        self.client.post("/api/machine/4/product", json={"product_id": None})
+        self.assertIn("error", self.client.get("/api/machine/4/product").get_json())
+
+    def test_no_product_assigned(self):
+        self.assertIn("error", self.client.get("/api/machine/7/product").get_json())
+
+
+class CalculateApiTests(DbTestCase):
+    def test_calculate_uses_shift_and_downtime(self):
+        """NOW=12:00 → 470 мин; активный простой отнимает 3 минуты хвоста."""
+        p = self.make_product(cavitations=4, cycles=2.0)
+        self.assign(1, p.id)
+        self.add_downtime(1, datetime(2025, 6, 15, 11, 56), 7, "roller_7")
+
+        body = self.client.get("/api/calculate/1").get_json()
+        self.assertEqual((body["pallets"], body["boxes"], body["pieces"]), (7, 23, 6))
+        self.assertEqual(body["product_name"], p.name)
+
+    def test_calculate_without_product(self):
+        self.assertIn("error", self.client.get("/api/calculate/5").get_json())
+
+
+class DowntimeApiTests(DbTestCase):
+    def test_roller_is_logged_as_already_finished(self):
+        """Для roller_7 timestamp ставится в прошлое → простой сразу «завершён»."""
+        r = self.client.post(
+            "/api/downtime",
+            json={"machine_id": 1, "downtime_type": "roller_7",
+                  "duration_minutes": 7, "note": "замена"},
+        )
+        self.assertTrue(r.get_json()["success"])
+
+        item = self.client.get("/api/downtime/machine/1").get_json()[0]
+        self.assertEqual(datetime.fromisoformat(item["timestamp"]),
+                         datetime(2025, 6, 15, 11, 53))
+        self.assertFalse(item["is_future"])
+
+    def test_custom_downtime_keeps_current_time(self):
+        self.client.post(
+            "/api/downtime",
+            json={"machine_id": 1, "downtime_type": "custom",
+                  "duration_minutes": 25, "note": "обед"},
+        )
+        item = self.client.get("/api/downtime/machine/1").get_json()[0]
+        self.assertEqual(datetime.fromisoformat(item["timestamp"]),
+                         datetime(2025, 6, 15, 12, 0))
+        self.assertTrue(item["is_future"])
+
+    def test_sorted_desc_by_time(self):
+        self.add_downtime(1, datetime(2025, 6, 15, 9, 0), 10)
+        self.add_downtime(1, datetime(2025, 6, 15, 11, 0), 10)
+        items = self.client.get("/api/downtime/machine/1").get_json()
+        self.assertEqual([i["duration_minutes"] for i in items], [10, 10])
+        self.assertLess(items[1]["timestamp"], items[0]["timestamp"])
+
+    def test_old_records_are_cleaned_up(self):
+        """Записи до начала предыдущей смены (07:50) удаляются из БД."""
+        stale = self.add_downtime(1, datetime(2025, 6, 15, 7, 0), 10)
+        dead_zone = self.add_downtime(1, datetime(2025, 6, 15, 7, 45), 10)
+        current = self.add_downtime(1, datetime(2025, 6, 15, 8, 5), 10)
+
+        items = self.client.get("/api/downtime/machine/1").get_json()
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], current.id)
+
+        ids = [r.id for r in app_module.DowntimeLog.query.all()]
+        self.assertNotIn(stale.id, ids)
+        self.assertNotIn(dead_zone.id, ids)
+
+    def test_cleanup_does_not_touch_other_machines(self):
+        other = self.add_downtime(2, datetime(2025, 6, 15, 7, 0), 10)
+        self.client.get("/api/downtime/machine/1")
+        self.assertIsNotNone(app_module.db.session.get(app_module.DowntimeLog, other.id))
+
+    def test_delete(self):
+        d = self.add_downtime(1, datetime(2025, 6, 15, 10, 0), 10)
+        r = self.client.delete(f"/api/downtime/{d.id}")
+        self.assertTrue(r.get_json()["success"])
+        self.assertEqual(app_module.DowntimeLog.query.count(), 0)
+
+    def test_delete_missing_404(self):
+        r = self.client.delete("/api/downtime/999")
+        self.assertEqual(r.status_code, 404)
+        self.assertFalse(r.get_json()["success"])
+
+
+class TapeApiTests(DbTestCase):
+    def test_pieces_to_tape(self):
+        """10 г × 1000 шт = 10 кг чистого; 10% отхода; коэф. 1.05."""
+        r = self.client.post(
+            "/api/tape-calculation",
+            json={"avg_weight": 10, "waste_percent": 10, "required_pieces": 1000},
+        )
+        body = r.get_json()
+        self.assertEqual(body["tape_needed"], 11.67)
+        self.assertEqual(body["droblenka_output"], 1.67)
+        self.assertEqual(body["tape_plus_10"], 12.83)
+        self.assertEqual(app_module.TapeCalculation.query.count(), 1)
+
+    def test_tape_to_pieces(self):
+        r = self.client.post(
+            "/api/tape-calculation",
+            json={"avg_weight": 10, "waste_percent": 10, "tape_available": 11.67},
+        )
+        body = r.get_json()
+        self.assertEqual(body["pieces_possible"], 1000)
+        self.assertEqual(body["droblenka_output"], 1.67)
+
+    def test_zero_waste(self):
+        r = self.client.post(
+            "/api/tape-calculation",
+            json={"avg_weight": 100, "waste_percent": 0, "required_pieces": 100},
+        )
+        # 10 кг чистого × 1.05 = 10.5 кг, дробленка 0.5 кг, +10% = 11.55
+        self.assertEqual(r.get_json()["tape_needed"], 10.5)
+        self.assertEqual(r.get_json()["droblenka_output"], 0.5)
+        self.assertEqual(r.get_json()["tape_plus_10"], 11.55)
+
+    def test_missing_both_params_400(self):
+        r = self.client.post(
+            "/api/tape-calculation", json={"avg_weight": 10, "waste_percent": 10}
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_invalid_numbers_currently_return_500(self):
+        """ТЕКУЩЕЕ поведение: невалидные числа → 500 (после валидации должно быть 400)."""
+        r = self.client.post(
+            "/api/tape-calculation",
+            json={"avg_weight": "abc", "waste_percent": 10, "required_pieces": 10},
+        )
+        self.assertEqual(r.status_code, 500)
+        self.assertFalse(r.get_json()["success"])
+
+
+class MiscRoutesTests(DbTestCase):
+    def test_index_renders_seven_machines_and_day_theme(self):
+        html = self.client.get("/").get_data(as_text=True)
+        for i in range(1, 8):
+            self.assertIn(f"UMT-{i:02d}", html)
+            self.assertIn(f'id="machine{i}"', html)
+        # NOW = 12:00 → дневная смена → светлая тема
+        self.assertIn('data-theme="light"', html)
+        self.assertIn("Дневная", html)
+
+    def test_index_uses_night_theme_for_night_shift(self):
+        self.set_now(datetime(2025, 6, 15, 23, 0))
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('data-theme="dark"', html)
+        self.assertIn("Ночная", html)
+
+    def test_service_worker_headers(self):
+        r = self.client.get("/sw.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("application/javascript", r.headers["Content-Type"])
+        self.assertIn("no-cache", r.headers["Cache-Control"])
+
+    def test_manifest_content_type(self):
+        r = self.client.get("/manifest.json")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("manifest", r.headers["Content-Type"])
+
+    def test_about_page(self):
+        r = self.client.get("/about")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("UMT", r.get_data(as_text=True))
+
+    def test_reset_database(self):
+        self.make_product()
+        self.add_downtime(1, datetime(2025, 6, 15, 10, 0), 10)
+        r = self.client.post("/api/reset-database")
+        self.assertTrue(r.get_json()["success"])
+        for model in (app_module.Product, app_module.DowntimeLog,
+                      app_module.MachineProduct, app_module.TapeCalculation):
+            self.assertEqual(model.query.count(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
