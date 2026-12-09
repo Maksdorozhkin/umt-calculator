@@ -13,6 +13,7 @@ from flask import (
     send_from_directory,
 )
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy.exc import OperationalError
 
 app = Flask(__name__)
 # URI можно переопределить через окружение (тесты используют отдельную БД)
@@ -110,9 +111,21 @@ def ensure_product_columns():
         existing = {row[1] for row in rows}
         for column, sql_type in desired.items():
             if column not in existing:
-                conn.exec_driver_sql(
-                    f"ALTER TABLE product ADD COLUMN {column} {sql_type}"
-                )
+                try:
+                    conn.exec_driver_sql(
+                        f"ALTER TABLE product ADD COLUMN {column} {sql_type}"
+                    )
+                except OperationalError:
+                    # колонку добавил параллельный воркер — повторяем не нужно
+                    pass
+
+
+# Таблицы и миграция схемы выполняются при импорте модуля: так они гарантированно
+# работают при любом способе запуска (python app.py, gunicorn, systemd),
+# а не только в блоке __main__.
+with app.app_context():
+    db.create_all()
+    ensure_product_columns()
 
 
 def get_current_shift():
@@ -590,7 +603,4 @@ def reset_database():
 
 
 if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()
-        ensure_product_columns()
     app.run(host="0.0.0.0", port=5000, debug=False)

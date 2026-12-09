@@ -182,17 +182,20 @@ rows = db.session.execute(
 ## Запуск
 
 ```python
+# Выполняется при импорте модуля app — работает при любом способе запуска
+# (python app.py, gunicorn, systemd), а не только в блоке __main__:
+with app.app_context():
+    db.create_all()          # Создание таблиц при первом запуске
+    ensure_product_columns() # Добавление новых колонок в существующую product
+
 if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()          # Создание таблиц при первом запуске
-        ensure_product_columns() # Добавление новых колонок в существующую product
     app.run(host="0.0.0.0", port=5000, debug=False)
 ```
 
 - Хост: `0.0.0.0`, порт: `5000`.
 - Debug выключен (production mode).
 - Путь к БД можно задать через окружение: `UMT_DATABASE_URL` (по умолчанию `sqlite:///production.db`). Используется тестами.
-- `ensure_product_columns()` — идемпотентная миграция SQLite: через `PRAGMA table_info(product)` проверяет отсутствие колонок `packets_per_box`, `waste_percent`, `avg_weight` и добавляет их `ALTER TABLE ADD COLUMN`, поэтому старые БД обновляются без потери данных.
+- `ensure_product_columns()` — идемпотентная миграция SQLite: через `PRAGMA table_info(product)` проверяет отсутствие колонок `packets_per_box`, `waste_percent`, `avg_weight` и добавляет их `ALTER TABLE ADD COLUMN`, поэтому старые БД обновляются без потери данных. Вызывается при импорте `app`, параллельные воркеры безопасны (гонка ALTER перехватывается через `OperationalError`).
 
 ---
 
