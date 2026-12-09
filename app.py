@@ -35,6 +35,10 @@ class Product(db.Model):
     cycles_per_minute = db.Column(db.Float, nullable=False)
     pieces_per_box = db.Column(db.Integer, nullable=False)
     boxes_per_pallet = db.Column(db.Integer, nullable=False)
+    # Новые поля справочника (могут быть пустыми у старых записей)
+    packets_per_box = db.Column(db.Integer)  # пакет/вкладыш в коробе, шт
+    waste_percent = db.Column(db.Float)  # отходность, %
+    avg_weight = db.Column(db.Float)  # средний вес изделия, г
     created_at = db.Column(db.DateTime, default=datetime.now)
 
 
@@ -66,6 +70,49 @@ class TapeCalculation(db.Model):
 
 
 MACHINES = [1, 2, 3, 4, 5, 6, 7]
+
+# Необязательные числовые поля продукта: имя -> приведение типа
+PRODUCT_OPTIONAL_FIELDS = {
+    "packets_per_box": int,
+    "waste_percent": float,
+    "avg_weight": float,
+}
+
+
+def product_to_dict(product):
+    """Единая сериализация продукта для всех API-ответов."""
+    return {
+        "id": product.id,
+        "name": product.name,
+        "cavitations": product.cavitations,
+        "cycles_per_minute": product.cycles_per_minute,
+        "pieces_per_box": product.pieces_per_box,
+        "boxes_per_pallet": product.boxes_per_pallet,
+        "packets_per_box": product.packets_per_box,
+        "waste_percent": product.waste_percent,
+        "avg_weight": product.avg_weight,
+    }
+
+
+def ensure_product_columns():
+    """Добавляет новые колонки к существующей таблице product (SQLite).
+
+    db.create_all() создаёт только отсутствующие таблицы и не меняет
+    уже существующие, поэтому старые БД обновляются через ALTER TABLE.
+    """
+    desired = {
+        "packets_per_box": "INTEGER",
+        "waste_percent": "REAL",
+        "avg_weight": "REAL",
+    }
+    with db.engine.begin() as conn:
+        rows = conn.exec_driver_sql("PRAGMA table_info(product)").fetchall()
+        existing = {row[1] for row in rows}
+        for column, sql_type in desired.items():
+            if column not in existing:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE product ADD COLUMN {column} {sql_type}"
+                )
 
 
 def get_current_shift():
@@ -206,19 +253,7 @@ def index():
 @app.route("/api/products", methods=["GET"])
 def get_all_products():
     products = Product.query.order_by(Product.name).all()
-    return jsonify(
-        [
-            {
-                "id": p.id,
-                "name": p.name,
-                "cavitations": p.cavitations,
-                "cycles_per_minute": p.cycles_per_minute,
-                "pieces_per_box": p.pieces_per_box,
-                "boxes_per_pallet": p.boxes_per_pallet,
-            }
-            for p in products
-        ]
-    )
+    return jsonify([product_to_dict(p) for p in products])
 
 
 @app.route("/api/products", methods=["POST"])
@@ -235,6 +270,16 @@ def save_product():  # Функция без проверки типов дан�
             product.cycles_per_minute = data["cycles_per_minute"]
             product.pieces_per_box = data["pieces_per_box"]
             product.boxes_per_pallet = data["boxes_per_pallet"]
+            # Новое поле не трогаем, если ключ не прислан (старый клиент,
+            # офлайн-очередь); пустое значение означает «сбросить»
+            for field, cast in PRODUCT_OPTIONAL_FIELDS.items():
+                if field in data:
+                    value = data[field]
+                    setattr(
+                        product,
+                        field,
+                        None if value is None or value == "" else cast(value),
+                    )
             db.session.commit()
             return jsonify({"success": True, "id": product.id, "updated": True})
         else:
@@ -245,6 +290,10 @@ def save_product():  # Функция без проверки типов дан�
                 pieces_per_box=data["pieces_per_box"],
                 boxes_per_pallet=data["boxes_per_pallet"],
             )
+            for field, cast in PRODUCT_OPTIONAL_FIELDS.items():
+                value = data.get(field)
+                if value is not None and value != "":
+                    setattr(product, field, cast(value))
             db.session.add(product)
             db.session.commit()
             return jsonify({"success": True, "id": product.id, "updated": False})
@@ -258,16 +307,7 @@ def get_product(id):
     product = db.session.get(Product, id)
     if not product:
         return jsonify({"error": "Продукт не найден"}), 404
-    return jsonify(
-        {
-            "id": product.id,
-            "name": product.name,
-            "cavitations": product.cavitations,
-            "cycles_per_minute": product.cycles_per_minute,
-            "pieces_per_box": product.pieces_per_box,
-            "boxes_per_pallet": product.boxes_per_pallet,
-        }
-    )
+    return jsonify(product_to_dict(product))
 
 
 @app.route("/api/products/<int:id>", methods=["DELETE"])
@@ -311,16 +351,7 @@ def get_machine_product(machine_id):
     if machine_product and machine_product.product_id:
         product = db.session.get(Product, machine_product.product_id)
         if product:
-            return jsonify(
-                {
-                    "id": product.id,
-                    "name": product.name,
-                    "cavitations": product.cavitations,
-                    "cycles_per_minute": product.cycles_per_minute,
-                    "pieces_per_box": product.pieces_per_box,
-                    "boxes_per_pallet": product.boxes_per_pallet,
-                }
-            )
+            return jsonify(product_to_dict(product))
     return jsonify({"error": "Нет назначенного продукта"})
 
 
@@ -561,4 +592,5 @@ def reset_database():
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
+        ensure_product_columns()
     app.run(host="0.0.0.0", port=5000, debug=False)

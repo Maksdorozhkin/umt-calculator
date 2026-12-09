@@ -73,6 +73,66 @@ class ProductApiTests(DbTestCase):
     def test_get_missing_product_404(self):
         self.assertEqual(self.client.get("/api/products/999").status_code, 404)
 
+    def test_new_fields_saved_and_returned(self):
+        """Пакет/вкладыш, отходность и средний вес сохраняются и отдаются API."""
+        payload = {
+            **self.payload(),
+            "packets_per_box": 4,
+            "waste_percent": 7.5,
+            "avg_weight": 12.3,
+        }
+        created = self.client.post("/api/products", json=payload).get_json()
+
+        item = self.client.get(f"/api/products/{created['id']}").get_json()
+        self.assertEqual(item["packets_per_box"], 4)
+        self.assertEqual(item["waste_percent"], 7.5)
+        self.assertEqual(item["avg_weight"], 12.3)
+
+        listed = self.client.get("/api/products").get_json()[0]
+        self.assertEqual(listed["waste_percent"], 7.5)
+
+    def test_old_client_upsert_keeps_new_fields(self):
+        """Upsert без новых ключей (старый клиент / офлайн-очередь) их не затирает."""
+        created = self.client.post(
+            "/api/products",
+            json={**self.payload(), "waste_percent": 5.0, "avg_weight": 20.0},
+        ).get_json()
+        self.client.post("/api/products", json=self.payload(cav=6))
+
+        item = self.client.get(f"/api/products/{created['id']}").get_json()
+        self.assertEqual(item["cavitations"], 6)
+        self.assertEqual(item["waste_percent"], 5.0)
+        self.assertEqual(item["avg_weight"], 20.0)
+
+    def test_empty_new_fields_are_null(self):
+        """Пустые значения новых полей сохраняются как null."""
+        self.client.post(
+            "/api/products",
+            json={
+                **self.payload(),
+                "packets_per_box": "",
+                "waste_percent": "",
+                "avg_weight": "",
+            },
+        )
+        item = self.client.get("/api/products").get_json()[0]
+        self.assertIsNone(item["packets_per_box"])
+        self.assertIsNone(item["waste_percent"])
+        self.assertIsNone(item["avg_weight"])
+
+    def test_machine_product_includes_new_fields(self):
+        p = self.make_product()
+        p.packets_per_box = 2
+        p.waste_percent = 3.5
+        p.avg_weight = 15.0
+        app_module.db.session.commit()
+        self.assign(5, p.id)
+
+        body = self.client.get("/api/machine/5/product").get_json()
+        self.assertEqual(body["packets_per_box"], 2)
+        self.assertEqual(body["waste_percent"], 3.5)
+        self.assertEqual(body["avg_weight"], 15.0)
+
     def test_delete_removes_machine_links(self):
         p = self.make_product()
         self.assign(3, p.id)

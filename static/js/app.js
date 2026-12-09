@@ -841,6 +841,15 @@ function setupTapeForm() {
 }
 
 // Окно добавления продукта
+function parseOptionalNumber(value, cast) {
+  // Пустая строка -> null (поле не заполнено), иначе приведение типа
+  if (value === null || value === undefined || String(value).trim() === "") {
+    return null;
+  }
+  const parsed = cast(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
 function setupReferencePanel() {
   const addBtn = document.getElementById("addProductBtn");
   const modal = document.getElementById("addProductModal");
@@ -891,6 +900,19 @@ function setupReferencePanel() {
         ),
         boxes_per_pallet: parseInt(
           document.getElementById("newBoxesPerPallet").value,
+        ),
+        // Необязательные поля: пустое значение -> null
+        packets_per_box: parseOptionalNumber(
+          document.getElementById("newPacketsPerBox").value,
+          parseInt,
+        ),
+        waste_percent: parseOptionalNumber(
+          document.getElementById("newWastePercent").value,
+          parseFloat,
+        ),
+        avg_weight: parseOptionalNumber(
+          document.getElementById("newAvgWeight").value,
+          parseFloat,
         ),
       };
 
@@ -945,6 +967,9 @@ async function loadProductList() {
                 <div class="product-name">${escapeHtml(p.name)}</div>
                 <div class="product-details">
                     ${p.cavitations} кавит. · ${p.cycles_per_minute} такт/мин · ${p.pieces_per_box} шт/кор · ${p.boxes_per_pallet} кор/палл
+                    ${p.packets_per_box != null ? ` · ${p.packets_per_box} пак/кор` : ""}
+                    ${p.waste_percent != null ? ` · отход ${p.waste_percent}%` : ""}
+                    ${p.avg_weight != null ? ` · ${p.avg_weight} г` : ""}
                 </div>
             </div>
             <button class="btn btn-danger" onclick="deleteProductFromRef(${p.id})" title="Удалить">✕</button>

@@ -10,10 +10,79 @@ Flask-приложение для расчёта производственно�
 
 | Модель | Назначение |
 |---|---|
-| `Product` | Справочник продукции: название, количество кавитаций, циклов в минуту, штук в коробке, коробок в паллете |
+| `Product` | Справочник продукции: название, количество кавитаций, циклов в минуту, штук в коробке, коробок в паллете, пакет/вкладыш в коробе (шт), отходность (%), средний вес изделия (г) |
 | `MachineProduct` | Связь станка (1–7) с текущим продуктом (один продукт на станок) |
 | `DowntimeLog` | Журнал простоев: станок, тип простоя, длительность (мин), время, заметка |
 | `TapeCalculation` | История расчётов ленты: средний вес, % отходов, требуемое кол-во изделий, результат |
+
+### Поля `Product`
+
+| Поле | Тип | Назначение |
+|---|---|---|
+| `id` | Integer (PK) | Идентификатор |
+| `name` | String(100), unique | Наименование продукта |
+| `cavitations` | Integer | Количество кавитаций |
+| `cycles_per_minute` | Float | Тактов в минуту |
+| `pieces_per_box` | Integer | Штук в коробке |
+| `boxes_per_pallet` | Integer | Коробок на паллете |
+| `packets_per_box` | Integer, nullable | Пакет/вкладыш в коробе, шт *(новое)* |
+| `waste_percent` | Float, nullable | Отходность, % *(новое)* |
+| `avg_weight` | Float, nullable | Средний вес изделия, г *(новое)* |
+| `created_at` | DateTime | Дата создания |
+
+Новые поля (`packets_per_box`, `waste_percent`, `avg_weight`) — опциональные:
+у старых записей они равны `NULL`, обязательными не являются.
+
+### Как получать данные продукта из базы
+
+Все поля доступны через SQLAlchemy (внутри приложения либо в `app.app_context()`):
+
+```python
+from app import db, Product, product_to_dict
+
+# Весь справочник
+products = Product.query.order_by(Product.name).all()
+
+# Один продукт — по id или по названию
+product = db.session.get(Product, product_id)
+product = Product.query.filter_by(name="Стакан 250").first()
+
+# Существующие поля
+product.name               # наименование
+product.cavitations        # кавитации
+product.cycles_per_minute  # тактов в минуту
+product.pieces_per_box     # штук в коробке
+product.boxes_per_pallet   # коробок на паллете
+
+# Новые поля (могут быть None у старых записей)
+product.packets_per_box    # пакет/вкладыш в коробе, шт
+product.waste_percent      # отходность, %
+product.avg_weight         # средний вес изделия, г
+
+# Готовый JSON-словарь со всеми полями (используется API)
+data = product_to_dict(product)
+```
+
+Запись значений (например, для использования в будущих расчётах):
+
+```python
+product.avg_weight = 12.3
+product.waste_percent = 5.0
+product.packets_per_box = 4
+db.session.commit()
+```
+
+Через сырой SQL:
+
+```python
+rows = db.session.execute(
+    db.text("SELECT name, packets_per_box, waste_percent, avg_weight FROM product")
+).fetchall()
+```
+
+Через HTTP API все поля (включая новые) приходят в JSON из
+`GET /api/products`, `GET /api/products/<id>` и `GET /api/machine/<id>/product`
+— сериализация идёт через `product_to_dict()`.
 
 ---
 
@@ -56,9 +125,9 @@ Flask-приложение для расчёта производственно�
 
 | Метод | Путь | Функция | Описание |
 |---|---|---|---|
-| GET | `/api/products` | `get_all_products()` | Список всех продуктов (JSON) |
-| POST | `/api/products` | `save_product()` | Создание или обновление продукта по `name` (upsert). Без строгой валидации типов. |
-| GET | `/api/products/<id>` | `get_product(id)` | Детали одного продукта |
+| GET | `/api/products` | `get_all_products()` | Список всех продуктов (JSON, все поля через `product_to_dict()`) |
+| POST | `/api/products` | `save_product()` | Создание или обновление продукта по `name` (upsert). Без строгой валидации типов. Опциональные поля `packets_per_box`, `waste_percent`, `avg_weight`: ключ не прислан — значение не меняется, пустое значение — сброс в `null` |
+| GET | `/api/products/<id>` | `get_product(id)` | Детали одного продукта (все поля) |
 | DELETE | `/api/products/<id>` | `delete_product(id)` | Удаление продукта и всех связей со станками |
 
 ### Назначение продукта на станок (`/api/machine/<machine_id>/product`)
@@ -66,7 +135,7 @@ Flask-приложение для расчёта производственно�
 | Метод | Путь | Функция | Описание |
 |---|---|---|---|
 | POST | `/api/machine/<id>/product` | `assign_product_to_machine(id)` | Привязка продукта к станку (создание или обновление записи) |
-| GET | `/api/machine/<id>/product` | `get_machine_product(id)` | Текущий продукт станка |
+| GET | `/api/machine/<id>/product` | `get_machine_product(id)` | Текущий продукт станка (все поля продукта) |
 
 ### Простои (`/api/downtime`)
 
@@ -116,12 +185,14 @@ Flask-приложение для расчёта производственно�
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()          # Создание таблиц при первом запуске
+        ensure_product_columns() # Добавление новых колонок в существующую product
     app.run(host="0.0.0.0", port=5000, debug=False)
 ```
 
 - Хост: `0.0.0.0`, порт: `5000`.
 - Debug выключен (production mode).
 - Путь к БД можно задать через окружение: `UMT_DATABASE_URL` (по умолчанию `sqlite:///production.db`). Используется тестами.
+- `ensure_product_columns()` — идемпотентная миграция SQLite: через `PRAGMA table_info(product)` проверяет отсутствие колонок `packets_per_box`, `waste_percent`, `avg_weight` и добавляет их `ALTER TABLE ADD COLUMN`, поэтому старые БД обновляются без потери данных.
 
 ---
 
