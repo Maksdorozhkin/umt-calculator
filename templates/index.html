@@ -193,39 +193,15 @@
                             </div>
                         </form>
 
-                        <!-- Результаты расчетов -->
-                        <div
-                            class="results-panel"
-                            id="results{{ machine.id }}"
-                            style="display: none"
-                        >
-                            <div class="result-card highlight">
-                                <div
-                                    class="result-value"
-                                    id="pallets{{ machine.id }}"
-                                >
-                                    0
-                                </div>
-                                <div class="result-label">Паллеты</div>
-                            </div>
-                            <div class="result-card">
-                                <div
-                                    class="result-value"
-                                    id="boxes{{ machine.id }}"
-                                >
-                                    0
-                                </div>
-                                <div class="result-label">Коробки</div>
-                            </div>
-                            <div class="result-card">
-                                <div
-                                    class="result-value"
-                                    id="pieces{{ machine.id }}"
-                                >
-                                    0
-                                </div>
-                                <div class="result-label">Штуки</div>
-                            </div>
+                        <!-- Заказ на смену (коробки/пакеты) -->
+                        <div class="order-panel">
+                            <button
+                                type="button"
+                                class="btn btn-primary order-btn"
+                                data-machine="{{ machine.id }}"
+                            >
+                                📦 Заказ на смену
+                            </button>
                         </div>
 
                             <!-- Баланс смены -->
@@ -669,6 +645,54 @@
                                 </div>
                             </form>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Заказ на смену (модальное окно, общее для всех машин) -->
+            <div
+                class="modal-overlay"
+                id="shiftOrderModal"
+                style="display: none"
+            >
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3 id="shiftOrderTitle">📦 Заказ на смену</h3>
+                        <button class="modal-close" id="closeShiftOrder">
+                            &times;
+                        </button>
+                    </div>
+                    <div class="order-product" id="shiftOrderProduct"></div>
+                    <div class="order-block" id="shiftOrderShiftBlock"></div>
+                    <div class="form-group">
+                        <label for="orderBatchInput"
+                            >Партия, шт — если нужно не на всю смену</label
+                        >
+                        <input
+                            type="number"
+                            id="orderBatchInput"
+                            min="1"
+                            step="1"
+                            inputmode="numeric"
+                            placeholder="Например 100000"
+                        />
+                    </div>
+                    <div class="order-block" id="shiftOrderBatchBlock"></div>
+                    <div class="form-actions">
+                        <button
+                            type="button"
+                            class="btn btn-secondary"
+                            id="copyOrderBtn"
+                        >
+                            📋 Копировать
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-secondary"
+                            id="closeShiftOrderBtn"
+                        >
+                            Закрыть
+                        </button>
                     </div>
                 </div>
             </div>

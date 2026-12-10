@@ -1051,6 +1051,59 @@ header {
     font-size: 0.9rem;
 }
 
+/* ===== Заказ на смену ===== */
+.order-panel {
+    margin-top: 12px;
+}
+
+.order-panel .order-btn {
+    width: 100%;
+}
+
+.order-product {
+    padding: 14px 20px 4px;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+
+.order-block {
+    padding: 8px 20px;
+}
+
+.order-block + .form-group {
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+}
+
+.order-section-title {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+}
+
+.order-line {
+    font-size: 0.9rem;
+    padding: 2px 0;
+    color: var(--text-primary);
+}
+
+.order-muted {
+    color: var(--text-muted);
+}
+
+#shiftOrderModal .form-group,
+#shiftOrderModal .form-actions {
+    padding-left: 20px;
+    padding-right: 20px;
+}
+
+#shiftOrderModal .form-actions {
+    margin-top: 14px;
+    padding-bottom: 18px;
+}
+
 /* ===== Modal ===== */
 .modal-overlay {
     position: fixed;
