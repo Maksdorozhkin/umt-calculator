@@ -1030,6 +1030,12 @@ header {
     margin-top: 2px;
 }
 
+/* Кнопки редактирования/удаления в строке справочника */
+.product-item .btn {
+    flex-shrink: 0;
+    margin-left: 6px;
+}
+
 .empty-state {
     text-align: center;
     padding: 40px 20px;

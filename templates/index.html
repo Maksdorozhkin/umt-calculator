@@ -543,7 +543,7 @@
                     >
                         <div class="modal">
                             <div class="modal-header">
-                                <h3>Новый продукт</h3>
+                                <h3 id="productModalTitle">Новый продукт</h3>
                                 <button class="modal-close" id="closeModal">
                                     &times;
                                 </button>
@@ -558,6 +558,20 @@
                                         id="newProductName"
                                         placeholder="Название продукции"
                                         required
+                                    />
+                                </div>
+                                <div class="form-group">
+                                    <input
+                                        type="text"
+                                        id="newBoxSize"
+                                        placeholder="Размер короба (600x390x430)"
+                                    />
+                                </div>
+                                <div class="form-group">
+                                    <input
+                                        type="text"
+                                        id="newBagSize"
+                                        placeholder="Размер пакета (420x1100)"
                                     />
                                 </div>
                                 <div class="form-row">
@@ -641,6 +655,7 @@
                                     <button
                                         type="submit"
                                         class="btn btn-primary"
+                                        id="saveProductBtn"
                                     >
                                         Добавить
                                     </button>

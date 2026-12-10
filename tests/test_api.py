@@ -120,6 +120,50 @@ class ProductApiTests(DbTestCase):
         self.assertIsNone(item["waste_percent"])
         self.assertIsNone(item["avg_weight"])
 
+    def test_size_fields_saved_and_normalized(self):
+        """Размеры короба/пакета сохраняются; русская «х» и пробелы нормализуются."""
+        created = self.client.post(
+            "/api/products",
+            json={**self.payload(), "box_size": "600х390 х 430", "bag_size": "420х1100"},
+        ).get_json()
+
+        item = self.client.get(f"/api/products/{created['id']}").get_json()
+        self.assertEqual(item["box_size"], "600x390x430")
+        self.assertEqual(item["bag_size"], "420x1100")
+
+    def test_rename_product_keeps_id(self):
+        """Редактирование с old_name меняет имя, id и привязки станков остаются."""
+        first = self.client.post("/api/products", json=self.payload()).get_json()
+        self.assign(1, first["id"])
+
+        second = self.client.post(
+            "/api/products",
+            json={**self.payload(name="Стакан 500", cav=6), "old_name": "Стакан 250"},
+        ).get_json()
+
+        self.assertTrue(second["updated"])
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(app_module.Product.query.count(), 1)
+        self.assertEqual(
+            self.client.get(f"/api/products/{first['id']}").get_json()["name"],
+            "Стакан 500",
+        )
+        self.assertEqual(
+            self.client.get("/api/machine/1/product").get_json()["name"], "Стакан 500"
+        )
+
+    def test_rename_to_existing_name_rejected(self):
+        """Переименование в занятое имя отклоняется, запись не меняется."""
+        self.client.post("/api/products", json=self.payload(name="А"))
+        b = self.client.post("/api/products", json=self.payload(name="Б")).get_json()
+
+        r = self.client.post(
+            "/api/products", json={**self.payload(name="А"), "old_name": "Б"}
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(r.get_json()["success"])
+        self.assertEqual(app_module.Product.query.get(b["id"]).name, "Б")
+
     def test_machine_product_includes_new_fields(self):
         p = self.make_product()
         p.packets_per_box = 2

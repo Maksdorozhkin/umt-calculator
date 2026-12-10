@@ -1,6 +1,8 @@
 // UMT Калькулятор формовки
 let currentMachine = 1;
 let productCache = [];
+// Продукт, открытый в форме справочника для редактирования (null — новый)
+let editingProduct = null;
 
 //  (PWA) Реализация работы как приложения
 const OFFLINE_QUEUE_KEY = "umt_offline_queue";
@@ -856,27 +858,60 @@ function setupReferencePanel() {
   const closeBtn = document.getElementById("closeModal");
   const cancelBtn = document.getElementById("cancelAdd");
   const form = document.getElementById("addProductForm");
+  const titleEl = document.getElementById("productModalTitle");
+  const submitBtn = document.getElementById("saveProductBtn");
+
+  const setField = (id, value) => {
+    document.getElementById(id).value = value == null ? "" : value;
+  };
+
+  // product === null — новый продукт, иначе редактирование существующего
+  const openModal = (product) => {
+    editingProduct = product || null;
+    form.reset();
+    if (product) {
+      setField("newProductName", product.name);
+      setField("newBoxSize", product.box_size);
+      setField("newBagSize", product.bag_size);
+      setField("newCavitations", product.cavitations);
+      setField("newCycles", product.cycles_per_minute);
+      setField("newPiecesPerBox", product.pieces_per_box);
+      setField("newBoxesPerPallet", product.boxes_per_pallet);
+      setField("newPacketsPerBox", product.packets_per_box);
+      setField("newWastePercent", product.waste_percent);
+      setField("newAvgWeight", product.avg_weight);
+    }
+    if (titleEl) titleEl.textContent = product ? "Редактировать продукт" : "Новый продукт";
+    if (submitBtn) submitBtn.textContent = product ? "Сохранить" : "Добавить";
+    modal.style.display = "flex";
+  };
+
+  const closeModal = () => {
+    modal.style.display = "none";
+    form.reset();
+    editingProduct = null;
+  };
+
+  // Вызывается из списка справочника (onclick в разметке)
+  window.editProductFromRef = function (productId) {
+    const product = productCache.find((p) => p.id === productId);
+    if (product) openModal(product);
+  };
 
   if (addBtn) {
-    addBtn.addEventListener("click", () => (modal.style.display = "flex"));
+    addBtn.addEventListener("click", () => openModal(null));
   }
   if (closeBtn) {
-    closeBtn.addEventListener("click", () => (modal.style.display = "none"));
+    closeBtn.addEventListener("click", closeModal);
   }
   if (cancelBtn) {
-    cancelBtn.addEventListener("click", () => {
-      modal.style.display = "none";
-      form.reset();
-    });
+    cancelBtn.addEventListener("click", closeModal);
   }
 
   // Закрытие модального окна при клике на оверлей
   if (modal) {
     modal.addEventListener("click", function (e) {
-      if (e.target === modal) {
-        modal.style.display = "none";
-        form.reset();
-      }
+      if (e.target === modal) closeModal();
     });
   }
 
@@ -891,6 +926,8 @@ function setupReferencePanel() {
 
       const productData = {
         name: name,
+        box_size: document.getElementById("newBoxSize").value.trim() || null,
+        bag_size: document.getElementById("newBagSize").value.trim() || null,
         cavitations: parseInt(document.getElementById("newCavitations").value),
         cycles_per_minute: parseFloat(
           document.getElementById("newCycles").value,
@@ -915,6 +952,8 @@ function setupReferencePanel() {
           parseFloat,
         ),
       };
+      // Переименование: сервер ищет запись по старому имени
+      if (editingProduct) productData.old_name = editingProduct.name;
 
       try {
         const response = await customFetch("/api/products", {
@@ -927,9 +966,11 @@ function setupReferencePanel() {
         if (result.success) {
           await loadProductCache();
           loadProductList();
-          showNotification(`"${name}" добавлен в справочник`, "success");
-          modal.style.display = "none";
-          form.reset();
+          const action = editingProduct ? "обновлён" : "добавлен";
+          showNotification(`"${name}" ${action} в справочнике`, "success");
+          closeModal();
+        } else {
+          showNotification(result.error || "Ошибка сохранения", "error");
         }
       } catch (error) {
         showNotification("Ошибка сохранения", "error");
@@ -970,8 +1011,11 @@ async function loadProductList() {
                     ${p.packets_per_box != null ? ` · ${p.packets_per_box} пак/кор` : ""}
                     ${p.waste_percent != null ? ` · отход ${p.waste_percent}%` : ""}
                     ${p.avg_weight != null ? ` · ${p.avg_weight} г` : ""}
+                    ${p.box_size ? ` · короб ${escapeHtml(p.box_size)}` : ""}
+                    ${p.bag_size ? ` · пакет ${escapeHtml(p.bag_size)}` : ""}
                 </div>
             </div>
+            <button class="btn btn-secondary" onclick="editProductFromRef(${p.id})" title="Редактировать">✏️</button>
             <button class="btn btn-danger" onclick="deleteProductFromRef(${p.id})" title="Удалить">✕</button>
         </div>
     `,

@@ -10,7 +10,7 @@ Flask-приложение для расчёта производственно�
 
 | Модель | Назначение |
 |---|---|
-| `Product` | Справочник продукции: название, количество кавитаций, циклов в минуту, штук в коробке, коробок в паллете, пакет/вкладыш в коробе (шт), отходность (%), средний вес изделия (г) |
+| `Product` | Справочник продукции: название, количество кавитаций, циклов в минуту, штук в коробке, коробок в паллете, пакет/вкладыш в коробе (шт), отходность (%), средний вес изделия (г), размер короба, размер пакета |
 | `MachineProduct` | Связь станка (1–7) с текущим продуктом (один продукт на станок) |
 | `DowntimeLog` | Журнал простоев: станок, тип простоя, длительность (мин), время, заметка |
 | `TapeCalculation` | История расчётов ленты: средний вес, % отходов, требуемое кол-во изделий, результат |
@@ -28,10 +28,15 @@ Flask-приложение для расчёта производственно�
 | `packets_per_box` | Integer, nullable | Пакет/вкладыш в коробе, шт *(новое)* |
 | `waste_percent` | Float, nullable | Отходность, % *(новое)* |
 | `avg_weight` | Float, nullable | Средний вес изделия, г *(новое)* |
+| `box_size` | String(30), nullable | Размер короба, мм (`600x390x430`) *(новое)* |
+| `bag_size` | String(30), nullable | Размер пакета, мм (`420x1100`) *(новое)* |
 | `created_at` | DateTime | Дата создания |
 
-Новые поля (`packets_per_box`, `waste_percent`, `avg_weight`) — опциональные:
-у старых записей они равны `NULL`, обязательными не являются.
+Новые поля (`packets_per_box`, `waste_percent`, `avg_weight`, `box_size`, `bag_size`) —
+опциональные: у старых записей они равны `NULL`, обязательными не являются.
+Размеры хранятся как строки; `normalize_size()` приводит ввод к виду `600x390x430`
+(убирает пробелы, русскую «х» заменяет на латинскую «x»), чтобы строку можно было
+парсить в будущих расчётах.
 
 ### Как получать данные продукта из базы
 
@@ -58,6 +63,8 @@ product.boxes_per_pallet   # коробок на паллете
 product.packets_per_box    # пакет/вкладыш в коробе, шт
 product.waste_percent      # отходность, %
 product.avg_weight         # средний вес изделия, г
+product.box_size           # размер короба, строка "600x390x430"
+product.bag_size           # размер пакета, строка "420x1100"
 
 # Готовый JSON-словарь со всеми полями (используется API)
 data = product_to_dict(product)
@@ -69,6 +76,8 @@ data = product_to_dict(product)
 product.avg_weight = 12.3
 product.waste_percent = 5.0
 product.packets_per_box = 4
+product.box_size = "600x390x430"
+product.bag_size = "420x1100"
 db.session.commit()
 ```
 
@@ -76,7 +85,10 @@ db.session.commit()
 
 ```python
 rows = db.session.execute(
-    db.text("SELECT name, packets_per_box, waste_percent, avg_weight FROM product")
+    db.text(
+        "SELECT name, packets_per_box, waste_percent, avg_weight, box_size, bag_size "
+        "FROM product"
+    )
 ).fetchall()
 ```
 
@@ -126,7 +138,7 @@ rows = db.session.execute(
 | Метод | Путь | Функция | Описание |
 |---|---|---|---|
 | GET | `/api/products` | `get_all_products()` | Список всех продуктов (JSON, все поля через `product_to_dict()`) |
-| POST | `/api/products` | `save_product()` | Создание или обновление продукта по `name` (upsert). Без строгой валидации типов. Опциональные поля `packets_per_box`, `waste_percent`, `avg_weight`: ключ не прислан — значение не меняется, пустое значение — сброс в `null` |
+| POST | `/api/products` | `save_product()` | Создание или обновление продукта по `name` (upsert). Опциональные поля `packets_per_box`, `waste_percent`, `avg_weight`, `box_size`, `bag_size`: ключ не прислан — значение не меняется, пустое значение — сброс в `null`. Размеры проходят через `normalize_size()`. Если прислан `old_name` — запись ищется по старому имени и переименовывается (id и привязки к станкам сохраняются); занятое имя → 400. Без строгой валидации типов. |
 | GET | `/api/products/<id>` | `get_product(id)` | Детали одного продукта (все поля) |
 | DELETE | `/api/products/<id>` | `delete_product(id)` | Удаление продукта и всех связей со станками |
 
@@ -213,7 +225,7 @@ python -m unittest tests.test_production -v   # один модуль
 | `tests/base.py` | фиксированные часы (`FrozenDatetime`), helpers `make_product / assign / add_downtime` |
 | `tests/test_shift.py` | `get_current_shift()`: границы 08:00/20:00, смещение −10 мин, переход через месяц/год |
 | `tests/test_production.py` | `calculate_production()`: хвост активного простоя, игнор завершённых/будущих/чужих простоев, каскад паллеты→коробки→штуки |
-| `tests/test_api.py` | REST API: продукты (upsert, 404, каскад удаления), привязка к станку, простои (timestamps, очистка старых), расчёт ленты, `/`, `/about`, `/sw.js`, `/manifest.json`, reset |
+| `tests/test_api.py` | REST API: продукты (upsert, переименование через `old_name`, нормализация размеров, 404, каскад удаления), привязка к станку, простои (timestamps, очистка старых), расчёт ленты, `/`, `/about`, `/sw.js`, `/manifest.json`, reset |
 
 Детали:
 - **Тестовая БД отделена от рабочей:** `tests/__init__.py` выставляет `UMT_DATABASE_URL` на файл в temp **до** импорта `app.py`; `DbTestCase.setUp()` проверяет URL engine и падает, если указан `production.db`.

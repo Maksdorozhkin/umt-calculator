@@ -40,6 +40,8 @@ class Product(db.Model):
     packets_per_box = db.Column(db.Integer)  # пакет/вкладыш в коробе, шт
     waste_percent = db.Column(db.Float)  # отходность, %
     avg_weight = db.Column(db.Float)  # средний вес изделия, г
+    box_size = db.Column(db.String(30))  # размер короба, мм (600x390x430)
+    bag_size = db.Column(db.String(30))  # размер пакета, мм (420x1100)
     created_at = db.Column(db.DateTime, default=datetime.now)
 
 
@@ -72,11 +74,23 @@ class TapeCalculation(db.Model):
 
 MACHINES = [1, 2, 3, 4, 5, 6, 7]
 
-# Необязательные числовые поля продукта: имя -> приведение типа
+def normalize_size(value):
+    """Приводит размер к виду 600x390x430: убирает пробелы, русскую «х» -> «x».
+
+    Размеры вводят с телефона вручную, нормализация нужна, чтобы строки
+    можно было парсить при дальнейших расчётах.
+    """
+    s = str(value).strip().replace(" ", "")
+    return s.replace("х", "x").replace("Х", "x")
+
+
+# Необязательные поля продукта: имя -> приведение типа
 PRODUCT_OPTIONAL_FIELDS = {
     "packets_per_box": int,
     "waste_percent": float,
     "avg_weight": float,
+    "box_size": normalize_size,
+    "bag_size": normalize_size,
 }
 
 
@@ -92,6 +106,8 @@ def product_to_dict(product):
         "packets_per_box": product.packets_per_box,
         "waste_percent": product.waste_percent,
         "avg_weight": product.avg_weight,
+        "box_size": product.box_size,
+        "bag_size": product.bag_size,
     }
 
 
@@ -105,6 +121,8 @@ def ensure_product_columns():
         "packets_per_box": "INTEGER",
         "waste_percent": "REAL",
         "avg_weight": "REAL",
+        "box_size": "VARCHAR(30)",
+        "bag_size": "VARCHAR(30)",
     }
     with db.engine.begin() as conn:
         rows = conn.exec_driver_sql("PRAGMA table_info(product)").fetchall()
@@ -277,8 +295,19 @@ def save_product():  # Функция без проверки типов дан�
         if not name:
             return jsonify({"success": False, "error": "Введите наименование"}), 400
 
-        product = Product.query.filter_by(name=name).first()
+        # Редактирование с переименованием: клиент присылает старое имя (old_name)
+        lookup_name = str(data.get("old_name") or "").strip() or name
+        product = Product.query.filter_by(name=lookup_name).first()
+        if product is None and lookup_name != name:
+            product = Product.query.filter_by(name=name).first()
         if product:
+            if product.name != name:
+                if Product.query.filter_by(name=name).first():
+                    return (
+                        jsonify({"success": False, "error": "Такое наименование уже есть"}),
+                        400,
+                    )
+                product.name = name
             product.cavitations = data["cavitations"]
             product.cycles_per_minute = data["cycles_per_minute"]
             product.pieces_per_box = data["pieces_per_box"]
