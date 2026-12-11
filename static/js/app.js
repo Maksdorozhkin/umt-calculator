@@ -1161,17 +1161,106 @@ async function saveProduct(machineId) {
 function calculateProduction(machineId) {
   const cavitations = parseInt(document.getElementById(`cavitations${machineId}`).value) || 0;
   const cyclesPerMin = parseFloat(document.getElementById(`cycles${machineId}`).value) || 0;
+  const piecesPerBox = parseInt(document.getElementById(`piecesPerBox${machineId}`).value) || 1;
+  const boxesPerPallet = parseInt(document.getElementById(`boxesPerPallet${machineId}`).value) || 1;
 
   if (cavitations <= 0 || cyclesPerMin <= 0) {
-    showNotification("Заполните кавитации и тактов в минуту", "error");
+    document.getElementById(`pallets${machineId}`).textContent = "0";
+    document.getElementById(`boxes${machineId}`).textContent = "0";
+    document.getElementById(`pieces${machineId}`).textContent = "0";
     return;
   }
+
+  // Определяем оставшееся время до конца смены (дублирует get_current_shift из app.py)
+  const remainingMinutes = getRemainingShiftMinutes();
+  if (remainingMinutes <= 0) {
+    document.getElementById(`pallets${machineId}`).textContent = "0";
+    document.getElementById(`boxes${machineId}`).textContent = "0";
+    document.getElementById(`pieces${machineId}`).textContent = "0";
+    return;
+  }
+
+  // === СИНХРОНИЗИРОВАННАЯ ЛОГИКА ТЕКУЩЕГО ПРОСТОЯ ===
+  let currentDowntimeMinutes = 0;
+  const now = new Date();
+
+  const allDowntimes = getDowntimeListForMachine(machineId) || [];
+
+  allDowntimes.forEach(d => {
+    const downtimeStart = new Date(d.timestamp);
+    const duration = Number(d.duration_minutes || 0);
+    const downtimeEnd = new Date(downtimeStart.getTime() + duration * 60 * 1000);
+
+    if (downtimeStart <= now && downtimeEnd > now) {
+      const remainingDowntimeForThisLog = (downtimeEnd - now) / 1000 / 60;
+      currentDowntimeMinutes = Math.min(remainingMinutes, remainingDowntimeForThisLog);
+    }
+  });
+
+  const effectiveTime = Math.max(0, remainingMinutes - currentDowntimeMinutes);
+
+  // === ТОЧНЫЙ КАСКАДНЫЙ РАСЧЕТ (без float-ошибок) ===
+  const totalPieces = Math.floor(effectiveTime * cyclesPerMin * cavitations);
+
+  const piecesPerPallet = piecesPerBox * boxesPerPallet;
+
+  // 1. Считаем целые паллеты
+  const fullPallets = Math.floor(totalPieces / piecesPerPallet);
+  const remPiecesAfterPallets = totalPieces % piecesPerPallet;
+
+  // 2. Из остатка штук считаем целые коробки
+  const remainingBoxes = Math.floor(remPiecesAfterPallets / piecesPerBox);
+  // 3. Оставшиеся штуки, которые не поместились в целую коробку
+  const remainingPieces = remPiecesAfterPallets % piecesPerBox;
+
+  document.getElementById(`pallets${machineId}`).textContent = fullPallets;
+  document.getElementById(`boxes${machineId}`).textContent = Math.max(0, remainingBoxes);
+  document.getElementById(`pieces${machineId}`).textContent = remainingPieces;
+
+  // Показать результаты
+  const resultsPanel = document.getElementById(`results${machineId}`);
+  if (resultsPanel) resultsPanel.style.display = "grid";
 
   updateAvailableTime(machineId);
 }
 
+/**
+ * Оставшиеся минуты до конца смены (с учётом -10 мин смещения).
+ * Дублирует get_current_shift() из app.py.
+ * День: 8:00–20:00, Ночь: 20:00–8:00
+ */
+function getRemainingShiftMinutes() {
+  const now = new Date();
+  const hour = now.getHours();
+  let targetEnd;
+
+  if (hour >= 8 && hour < 20) {
+    // Дневная смена → конец сегодня в 20:00
+    targetEnd = new Date(now);
+    targetEnd.setHours(20, 0, 0, 0);
+  } else if (hour >= 20) {
+    // Ночная смена (вечер) → конец завтра в 8:00
+    targetEnd = new Date(now);
+    targetEnd.setDate(targetEnd.getDate() + 1);
+    targetEnd.setHours(8, 0, 0, 0);
+  } else {
+    // Ночная смена (утро) → конец сегодня в 8:00
+    targetEnd = new Date(now);
+    targetEnd.setHours(8, 0, 0, 0);
+  }
+
+  const diffMs = targetEnd.getTime() - now.getTime();
+  // -10 минут как в серверном коде
+  return Math.max(0, Math.floor(diffMs / 60000) - 10);
+}
+
 function resetCalculator(machineId) {
   clearForm(machineId);
+  document.getElementById(`pallets${machineId}`).textContent = "0";
+  document.getElementById(`boxes${machineId}`).textContent = "0";
+  document.getElementById(`pieces${machineId}`).textContent = "0";
+  const resultsPanel = document.getElementById(`results${machineId}`);
+  if (resultsPanel) resultsPanel.style.display = "none";
   updateAvailableTime(machineId);
   showNotification("Калькулятор сброшен", "success");
 }
@@ -1375,6 +1464,17 @@ async function copyShiftOrder() {
   const btn = document.getElementById("copyOrderBtn");
   btn.textContent = "\u2705 Скопировано";
   setTimeout(() => (btn.textContent = "\ud83d\udccb Копировать"), 1500);
+}
+
+/**
+ * Получить список объектов простоев машины (исходный массив, а не сумма минут).
+ * Источник — кэш localStorage (те же данные, что отдаёт сервер /api/downtime),
+ * поэтому работает и офлайн. Каждый элемент: { id, downtime_type,
+ * duration_minutes, note, timestamp (ISO), is_future }.
+ */
+function getDowntimeListForMachine(machineId) {
+  const cachedAll = getCachedDowntimes();
+  return cachedAll[String(machineId)] || [];
 }
 
 // Получение общего времени простоя для машины (только БУДУЩИЕ простои)

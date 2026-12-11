@@ -193,6 +193,41 @@
                             </div>
                         </form>
 
+                        <!-- Результаты расчетов (до конца смены) -->
+                        <div
+                            class="results-panel"
+                            id="results{{ machine.id }}"
+                            style="display: none"
+                        >
+                            <div class="result-card highlight">
+                                <div
+                                    class="result-value"
+                                    id="pallets{{ machine.id }}"
+                                >
+                                    0
+                                </div>
+                                <div class="result-label">Паллеты</div>
+                            </div>
+                            <div class="result-card">
+                                <div
+                                    class="result-value"
+                                    id="boxes{{ machine.id }}"
+                                >
+                                    0
+                                </div>
+                                <div class="result-label">Коробки</div>
+                            </div>
+                            <div class="result-card">
+                                <div
+                                    class="result-value"
+                                    id="pieces{{ machine.id }}"
+                                >
+                                    0
+                                </div>
+                                <div class="result-label">Штуки</div>
+                            </div>
+                        </div>
+
                         <!-- Заказ на смену (коробки/пакеты) -->
                         <div class="order-panel">
                             <button
