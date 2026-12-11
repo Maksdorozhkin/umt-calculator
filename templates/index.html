@@ -345,6 +345,22 @@
                 <div class="tape-calculator">
                     <h2>📏 Калькулятор ленты</h2>
                     <form id="tapeForm">
+                        <!-- Наименование изделия + автокомплит из справочника -->
+                        <div class="autocomplete-wrapper">
+                            <div class="form-group">
+                                <input
+                                    type="text"
+                                    id="tapeProductName"
+                                    class="product-search"
+                                    placeholder="Наименование изделия"
+                                    autocomplete="off"
+                                />
+                                <div
+                                    class="autocomplete-list"
+                                    id="tapeAutocomplete"
+                                ></div>
+                            </div>
+                        </div>
                         <div class="form-group">
                             <input
                                 type="number"

@@ -214,6 +214,7 @@ document.addEventListener("DOMContentLoaded", function () {
   setupProductForms();
   setupTapeForm();
   setupAutocomplete();
+  setupTapeAutocomplete();
   setupReferencePanel();
   setupItemsCalculator();
   setupShiftOrder();
@@ -511,6 +512,77 @@ function setupAutocomplete() {
       if (this.value.trim()) this.dispatchEvent(new Event("input"));
     });
   }
+}
+
+// Автокомплит в калькуляторе ленты: при выборе изделия подставляем
+// средний вес и отходность из справочника (если заполнены).
+function setupTapeAutocomplete() {
+  const input = document.getElementById("tapeProductName");
+  const list = document.getElementById("tapeAutocomplete");
+  if (!input || !list) return;
+
+  input.addEventListener("input", function () {
+    const query = this.value.toLowerCase().trim();
+    if (!query) {
+      list.classList.remove("show");
+      return;
+    }
+
+    const matches = productCache.filter((p) =>
+      p.name.toLowerCase().includes(query),
+    );
+
+    if (matches.length === 0) {
+      list.classList.remove("show");
+      return;
+    }
+
+    list.innerHTML = matches
+      .map(
+        (p) =>
+          `<div class="autocomplete-item" data-id="${p.id}">${escapeHtml(p.name)}</div>`,
+      )
+      .join("");
+    list.classList.add("show");
+  });
+
+  list.addEventListener("click", function (e) {
+    const item = e.target.closest(".autocomplete-item");
+    if (!item) return;
+
+    const product = productCache.find((p) => p.id == item.dataset.id);
+    if (!product) return;
+
+    input.value = product.name;
+    list.classList.remove("show");
+
+    const filled = [];
+    if (product.avg_weight != null) {
+      document.getElementById("avgWeight").value = product.avg_weight;
+      filled.push("вес");
+    }
+    if (product.waste_percent != null) {
+      document.getElementById("wastePercent").value = product.waste_percent;
+      filled.push("отходность");
+    }
+
+    if (filled.length) {
+      showNotification(`"${product.name}": подставлено ${filled.join(", ")}`, "success");
+    } else {
+      showNotification(
+        `В справочнике нет веса/отходности для "${product.name}"`,
+        "info",
+      );
+    }
+  });
+
+  input.addEventListener("blur", function () {
+    setTimeout(() => list.classList.remove("show"), 200);
+  });
+
+  input.addEventListener("focus", function () {
+    if (this.value.trim()) this.dispatchEvent(new Event("input"));
+  });
 }
 
 function fillProductData(machineId, product) {
