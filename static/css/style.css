@@ -1032,8 +1032,10 @@ header {
 
 /* Кнопки редактирования/удаления в строке справочника */
 .product-item .btn {
+    flex: 0 0 auto;
     flex-shrink: 0;
     margin-left: 6px;
+    padding: 8px 12px;
 }
 
 .empty-state {
