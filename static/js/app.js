@@ -1672,7 +1672,7 @@ function renderSummaryOrder() {
   const s = collectSummary();
   const parts = [];
 
-  parts.push('<div class="order-section-title">Итого на склад (за смену)</div>');
+  parts.push('<div class="order-section-title">Итого заказать со склада (на смену)</div>');
 
   if (s.rows.length === 0) {
     const why = [];
@@ -1716,7 +1716,8 @@ function renderSummaryOrder() {
 
     parts.push('<div class="order-section-title order-gap">По машинам</div>');
     for (const r of s.rows) {
-      let line = `М-${r.machineId}: ${escapeHtml(r.name)} — <b>${fmtNum(r.pieces)} шт</b>, кор. ${fmtNum(r.boxes)}`;
+      // Штуки не показываем: сводная заявка — про тару, выпуск виден в калькуляторе.
+      let line = `М-${r.machineId}: ${escapeHtml(r.name)} — кор. <b>${fmtNum(r.boxes)}</b>`;
       line += r.packets != null ? `, пак. ${fmtNum(r.packets)}` : ", пак. —";
       line += `, пал. ${fmtNum(r.fullPallets)}`;
       if (r.leftoverBoxes > 0) line += ` + ${fmtNum(r.leftoverBoxes)} кор.`;
@@ -1737,7 +1738,7 @@ function buildSummaryText() {
     return lines.join("\n");
   }
 
-  lines.push("Итого за смену:");
+  lines.push("Итого заказать со склада (на смену):");
   for (const [size, qty] of s.boxesBySize)
     lines.push(`Короба${size ? ` ${size}` : " (размер не указан)"}: ${fmtNum(qty)} шт`);
   for (const [size, qty] of s.packetsBySize)
@@ -1760,7 +1761,7 @@ function buildSummaryText() {
 
   lines.push("", "По машинам:");
   for (const r of s.rows) {
-    let line = `М-${r.machineId}: ${r.name} — ${fmtNum(r.pieces)} шт, кор. ${fmtNum(r.boxes)}`;
+    let line = `М-${r.machineId}: ${r.name} — кор. ${fmtNum(r.boxes)}`;
     line += r.packets != null ? `, пак. ${fmtNum(r.packets)}` : "";
     line += `, пал. ${fmtNum(r.fullPallets)}`;
     if (r.leftoverBoxes > 0) line += ` + ${fmtNum(r.leftoverBoxes)} кор.`;
