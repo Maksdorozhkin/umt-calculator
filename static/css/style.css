@@ -143,6 +143,27 @@ header {
     color: #ffffff;
 }
 
+/* Кнопка сводной заявки. Класс НЕ .tab-btn — setupTabs() вешает обработчик
+   на все .tab-btn, а у этой кнопки нет data-tab: получила бы — и скрыла панели. */
+.summary-btn {
+    flex-shrink: 0;
+    padding: 8px 16px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all var(--transition);
+    white-space: nowrap;
+}
+
+.summary-btn:hover {
+    background: var(--accent-light);
+    color: var(--accent);
+}
+
 /* ===== Tab Content ===== */
 .tab-content {
     display: none;
@@ -1085,6 +1106,10 @@ header {
     margin-bottom: 4px;
 }
 
+.order-section-title.order-gap {
+    margin-top: 12px;
+}
+
 .order-line {
     font-size: 0.9rem;
     padding: 2px 0;
@@ -1260,6 +1285,10 @@ header {
         font-size: 0.85rem;
     }
     .tab-btn {
+        padding: 7px 12px;
+        font-size: 0.82rem;
+    }
+    .summary-btn {
         padding: 7px 12px;
         font-size: 0.82rem;
     }

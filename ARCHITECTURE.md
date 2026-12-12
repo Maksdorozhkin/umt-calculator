@@ -340,13 +340,24 @@ python -m unittest tests.test_production -v   # один модуль
 |---|---|
 | `setupShiftOrder()` | Навешивает обработчики: кнопки машин, закрытие модалки, поле партии (`input` → live-пересчёт), `📋 Копировать`. Вызывается из `DOMContentLoaded`. |
 | `openShiftOrder(machineId)` | Проверяет заполненное название изделия, запоминает `orderMachineId`, рендерит и открывает модалку. |
-| `getOrderData()` | Читает поля формы машины и ищет карточку `productCache.find(p => p.name === name)`. |
+| `getOrderData(machineId = orderMachineId)` | Читает поля формы машины (по id) и ищет карточку `productCache.find(p => p.name === name)`. Без аргумента — активная машина модалки. |
 | `computeOrder(pieces, d)` | `boxes = ceil(pieces / pieces_per_box)`, `fullPallets = floor(boxes / boxes_per_pallet)`, `leftoverBoxes = boxes % boxes_per_pallet`, `packets = boxes × packets_per_box` (или `null`, если поле справочника не заполнено), `tapeKg` — лента (кг) по формуле калькулятора ленты: `(avg_weight × pieces / 1000) / (1 − waste_percent/100) × 1.05` (или `null`, если вес/отходность не заполнены либо отходность ≥ 100 %). |
 | `renderShiftOrder()` | Рендерит два блока: «За смену» (`FULL_SHIFT_MINUTES = 710`) и «На партию» (если введено количество штук). |
 | `orderBlockLines()` / `sizeNote()` | Строки отчёта: количество + размер из справочника + строка «Лента: N кг»; при отсутствии данных — пометка `.order-muted` («нет карточки в справочнике» / «размер не указан…» / «нет среднего веса/отходности»). |
 | `buildOrderText()` / `copyShiftOrder()` | Текстовая заявка для склада и копирование в буфер (с fallback через `<textarea>`). |
 
 Формулы: штук за смену = `floor(710 × cycles_per_min × cavitations)`; простои **не** вычитаются — материалы заказываются на полную смену. Лента считается офлайн по той же формуле, что серверный `/api/tape-calculation` (прямой расчёт). Блок «Баланс смены» и калькулятор ленты не затронуты.
+
+### Сводная заявка на склад (`setupSummaryOrder`)
+
+Кнопка `📋 Сводная заявка` в шапке (в `.tab-nav`, перед «📦 Справочник»; класс **не** `.tab-btn` — у неё нет `data-tab`, иначе `setupTabs()` спрятал бы панели). Открывает модалку `#summaryOrderModal` с тарой сразу по всем 7 машинам: короба по размерам, пакеты по размерам, паллеты. Расчёт офлайн (поля форм машин + `productCache`). **Лента в сводной не считается** — она остаётся только в «📦 Заказ на смену» отдельной машины (решение пользователя).
+
+| Функция | Описание |
+|---|---|
+| `setupSummaryOrder()` | Обработчики: кнопка (рендер + открытие), закрытие (×, «Закрыть», клик по оверлею), `📋 Копировать`. Вызывается из `DOMContentLoaded`. |
+| `collectSummary()` | Обход М-1…М-7: `pieces = floor(710 × cycles × cavitations)`, `computeOrder()`; короба группируются в `Map` по `box_size`, пакеты — по `bag_size` (пустой размер → ключ `""`, в UI «(размер не указан)»), суммируются `fullPallets`/`leftoverBoxes`. Машину с пустым названием относит в `emptyMachines`, с нулевыми тактами/кавитациями — в `noRateMachines`, с незаполненным `packets_per_box` — в `noPacketMachines`. |
+| `renderSummaryOrder()` / `summarySizeLine()` | Блок «Итого на склад (за смену)» + «По машинам» (`М-N: изделие — X шт, кор. …, пак. …, пал. …`); пояснения `.order-muted` про незаполненные поля. |
+| `buildSummaryText()` / `copySummaryOrder()` | Текстовая заявка для склада и копирование через `copyTextToClipboard()` (общий хелпер с fallback через `<textarea>`, используется и в `copyShiftOrder()`). |
 
 ### Управление продуктами и станками
 

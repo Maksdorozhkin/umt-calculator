@@ -218,6 +218,7 @@ document.addEventListener("DOMContentLoaded", function () {
   setupReferencePanel();
   setupItemsCalculator();
   setupShiftOrder();
+  setupSummaryOrder();
   updateShiftDisplay();
   setInterval(updateShiftDisplay, 60000);
 
@@ -1373,8 +1374,7 @@ function setupShiftOrder() {
 }
 
 // Данные машины для отчёта: параметры из формы + справочник по наименованию
-function getOrderData() {
-  const machineId = orderMachineId;
+function getOrderData(machineId = orderMachineId) {
   const name = document.getElementById(`productName${machineId}`).value.trim();
   const product = productCache.find((p) => p.name === name) || null;
   return {
@@ -1547,7 +1547,16 @@ function buildOrderText() {
 }
 
 async function copyShiftOrder() {
-  const text = buildOrderText();
+  await copyTextToClipboard(buildOrderText());
+
+  const btn = document.getElementById("copyOrderBtn");
+  btn.textContent = "\u2705 Скопировано";
+  setTimeout(() => (btn.textContent = "\ud83d\udccb Копировать"), 1500);
+}
+
+// Копирование с фолбэком через скрытый textarea — работает и по http,
+// и в старых вебвью, где navigator.clipboard недоступен.
+async function copyTextToClipboard(text) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -1560,8 +1569,211 @@ async function copyShiftOrder() {
     document.execCommand("copy");
     document.body.removeChild(textarea);
   }
+}
 
-  const btn = document.getElementById("copyOrderBtn");
+// ── Сводная заявка на склад по всем 7 машинам ────────────────────────
+// Тара (короба по размерам, пакеты по размерам, паллеты). Лента здесь
+// НЕ считается — она остаётся только в «Заказе на смену» отдельной машины.
+function setupSummaryOrder() {
+  const modal = document.getElementById("summaryOrderModal");
+  if (!modal) return;
+
+  const closeModal = () => {
+    modal.style.display = "none";
+  };
+
+  document.getElementById("summaryOrderBtn").addEventListener("click", () => {
+    renderSummaryOrder();
+    modal.style.display = "flex";
+  });
+  document
+    .getElementById("closeSummaryOrder")
+    .addEventListener("click", closeModal);
+  document
+    .getElementById("closeSummaryOrderBtn")
+    .addEventListener("click", closeModal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+
+  document
+    .getElementById("copySummaryBtn")
+    .addEventListener("click", copySummaryOrder);
+}
+
+// Обход всех машин: суммируем тару, группируя её по размерам из справочника.
+function collectSummary() {
+  const boxesBySize = new Map();
+  const packetsBySize = new Map();
+  const rows = [];
+  const noPacketMachines = [];
+  const emptyMachines = [];
+  const noRateMachines = [];
+  let fullPallets = 0;
+  let leftoverBoxes = 0;
+
+  for (let i = 1; i <= 7; i++) {
+    if (!document.getElementById(`productName${i}`)) continue;
+
+    const d = getOrderData(i);
+    if (!d.name) {
+      emptyMachines.push(`М-${i}`);
+      continue;
+    }
+
+    const pieces = Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
+    if (pieces <= 0) {
+      noRateMachines.push(`М-${i}`);
+      continue;
+    }
+    const o = computeOrder(pieces, d);
+    const boxSize = d.product && d.product.box_size ? d.product.box_size : "";
+    const bagSize = d.product && d.product.bag_size ? d.product.bag_size : "";
+
+    boxesBySize.set(boxSize, (boxesBySize.get(boxSize) || 0) + o.boxes);
+    if (o.packets != null) {
+      packetsBySize.set(bagSize, (packetsBySize.get(bagSize) || 0) + o.packets);
+    } else {
+      noPacketMachines.push(`М-${i}`);
+    }
+
+    fullPallets += o.fullPallets;
+    leftoverBoxes += o.leftoverBoxes;
+
+    rows.push({
+      machineId: i,
+      name: d.name,
+      pieces,
+      boxes: o.boxes,
+      packets: o.packets,
+      fullPallets: o.fullPallets,
+      leftoverBoxes: o.leftoverBoxes,
+    });
+  }
+
+  return {
+    boxesBySize,
+    packetsBySize,
+    rows,
+    noPacketMachines,
+    emptyMachines,
+    noRateMachines,
+    fullPallets,
+    leftoverBoxes,
+  };
+}
+
+function summarySizeLine(kind, size, qty) {
+  const label = size ? `${kind} ${escapeHtml(size)}` : `${kind} <span class="order-muted">(размер не указан)</span>`;
+  return `<div class="order-line">${label}: <b>${fmtNum(qty)} шт</b></div>`;
+}
+
+function renderSummaryOrder() {
+  const s = collectSummary();
+  const parts = [];
+
+  parts.push('<div class="order-section-title">Итого на склад (за смену)</div>');
+
+  if (s.rows.length === 0) {
+    const why = [];
+    if (s.noRateMachines.length)
+      why.push(`не заданы такты/кавитации: ${s.noRateMachines.join(", ")}`);
+    if (s.emptyMachines.length)
+      why.push(`продукт не выбран: ${s.emptyMachines.join(", ")}`);
+    const msg = why.length
+      ? `Считать нечего · ${why.join(" · ")}`
+      : "Ни на одной машине не выбрано изделие — заполните калькуляторы М-1…М-7.";
+    parts.push(
+      `<div class="order-line"><span class="order-muted">${msg}</span></div>`,
+    );
+  } else {
+    for (const [size, qty] of s.boxesBySize) {
+      parts.push(summarySizeLine("Короба", size, qty));
+    }
+    for (const [size, qty] of s.packetsBySize) {
+      parts.push(summarySizeLine("Пакеты", size, qty));
+    }
+
+    let palletLine = `Паллеты: <b>${fmtNum(s.fullPallets)} полн.</b>`;
+    if (s.leftoverBoxes > 0) palletLine += ` + ${fmtNum(s.leftoverBoxes)} кор.`;
+    parts.push(`<div class="order-line">${palletLine}</div>`);
+
+    const notes = [];
+    if (s.noPacketMachines.length)
+      notes.push(
+        `пакеты не заполнены в справочнике: ${s.noPacketMachines.join(", ")}`,
+      );
+    if (s.emptyMachines.length)
+      notes.push(`продукт не выбран: ${s.emptyMachines.join(", ")}`);
+    if (s.noRateMachines.length)
+      notes.push(
+        `не заданы такты/кавитации: ${s.noRateMachines.join(", ")}`,
+      );
+    if (notes.length)
+      parts.push(
+        `<div class="order-line"><span class="order-muted">${notes.join(" · ")}</span></div>`,
+      );
+
+    parts.push('<div class="order-section-title order-gap">По машинам</div>');
+    for (const r of s.rows) {
+      let line = `М-${r.machineId}: ${escapeHtml(r.name)} — <b>${fmtNum(r.pieces)} шт</b>, кор. ${fmtNum(r.boxes)}`;
+      line += r.packets != null ? `, пак. ${fmtNum(r.packets)}` : ", пак. —";
+      line += `, пал. ${fmtNum(r.fullPallets)}`;
+      if (r.leftoverBoxes > 0) line += ` + ${fmtNum(r.leftoverBoxes)} кор.`;
+      parts.push(`<div class="order-line">${line}</div>`);
+    }
+  }
+
+  document.getElementById("summaryOrderBody").innerHTML = parts.join("");
+}
+
+// Текстовая версия сводной заявки — для вставки в чат/заявку на склад
+function buildSummaryText() {
+  const s = collectSummary();
+  const lines = ["Сводная заявка на склад — все машины", ""];
+
+  if (s.rows.length === 0) {
+    lines.push("Считать нечего: продукт не выбран или не заданы такты/кавитации.");
+    return lines.join("\n");
+  }
+
+  lines.push("Итого за смену:");
+  for (const [size, qty] of s.boxesBySize)
+    lines.push(`Короба${size ? ` ${size}` : " (размер не указан)"}: ${fmtNum(qty)} шт`);
+  for (const [size, qty] of s.packetsBySize)
+    lines.push(`Пакеты${size ? ` ${size}` : " (размер не указан)"}: ${fmtNum(qty)} шт`);
+
+  let palletLine = `Паллеты: ${fmtNum(s.fullPallets)} полн.`;
+  if (s.leftoverBoxes > 0) palletLine += ` + ${fmtNum(s.leftoverBoxes)} кор.`;
+  lines.push(palletLine);
+
+  if (s.noPacketMachines.length)
+    lines.push(
+      `Пакеты не заполнены в справочнике: ${s.noPacketMachines.join(", ")}`,
+    );
+  if (s.emptyMachines.length)
+    lines.push(`Продукт не выбран: ${s.emptyMachines.join(", ")}`);
+  if (s.noRateMachines.length)
+    lines.push(
+      `Не заданы такты/кавитации: ${s.noRateMachines.join(", ")}`,
+    );
+
+  lines.push("", "По машинам:");
+  for (const r of s.rows) {
+    let line = `М-${r.machineId}: ${r.name} — ${fmtNum(r.pieces)} шт, кор. ${fmtNum(r.boxes)}`;
+    line += r.packets != null ? `, пак. ${fmtNum(r.packets)}` : "";
+    line += `, пал. ${fmtNum(r.fullPallets)}`;
+    if (r.leftoverBoxes > 0) line += ` + ${fmtNum(r.leftoverBoxes)} кор.`;
+    lines.push(line);
+  }
+
+  return lines.join("\n");
+}
+
+async function copySummaryOrder() {
+  await copyTextToClipboard(buildSummaryText());
+
+  const btn = document.getElementById("copySummaryBtn");
   btn.textContent = "\u2705 Скопировано";
   setTimeout(() => (btn.textContent = "\ud83d\udccb Копировать"), 1500);
 }
@@ -2463,6 +2675,12 @@ if ("serviceWorker" in navigator) {
           },
           1000 * 60 * 5,
         );
+
+        // Chrome троттлит setInterval в фоновых вкладках: проверяем
+        // обновление сразу, когда пользователь возвращается к вкладке.
+        document.addEventListener("visibilitychange", () => {
+          if (!document.hidden) reg.update();
+        });
 
         // Слушаем появление нового сервис-воркера
         // (перезагрузка — в обработчике controllerchange ниже)

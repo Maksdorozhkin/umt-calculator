@@ -55,6 +55,9 @@
                     М-{{ machine.id }}
                 </button>
                 {% endfor %}
+                <button class="summary-btn" id="summaryOrderBtn">
+                    📋 Сводная заявка
+                </button>
                 <button class="tab-btn" data-tab="reference">
                     📦 Справочник
                 </button>
@@ -741,6 +744,39 @@
                             type="button"
                             class="btn btn-secondary"
                             id="closeShiftOrderBtn"
+                        >
+                            Закрыть
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Сводная заявка на склад по всем машинам (модальное окно) -->
+            <div
+                class="modal-overlay"
+                id="summaryOrderModal"
+                style="display: none"
+            >
+                <div class="modal">
+                    <div class="modal-header">
+                        <h3>📋 Сводная заявка — все машины</h3>
+                        <button class="modal-close" id="closeSummaryOrder">
+                            &times;
+                        </button>
+                    </div>
+                    <div class="order-block" id="summaryOrderBody"></div>
+                    <div class="form-actions">
+                        <button
+                            type="button"
+                            class="btn btn-secondary"
+                            id="copySummaryBtn"
+                        >
+                            📋 Копировать
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-secondary"
+                            id="closeSummaryOrderBtn"
                         >
                             Закрыть
                         </button>
