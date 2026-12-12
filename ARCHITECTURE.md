@@ -341,12 +341,12 @@ python -m unittest tests.test_production -v   # один модуль
 | `setupShiftOrder()` | Навешивает обработчики: кнопки машин, закрытие модалки, поле партии (`input` → live-пересчёт), `📋 Копировать`. Вызывается из `DOMContentLoaded`. |
 | `openShiftOrder(machineId)` | Проверяет заполненное название изделия, запоминает `orderMachineId`, рендерит и открывает модалку. |
 | `getOrderData()` | Читает поля формы машины и ищет карточку `productCache.find(p => p.name === name)`. |
-| `computeOrder(pieces, d)` | `boxes = ceil(pieces / pieces_per_box)`, `fullPallets = floor(boxes / boxes_per_pallet)`, `leftoverBoxes = boxes % boxes_per_pallet`, `packets = boxes × packets_per_box` (или `null`, если поле справочника не заполнено). |
+| `computeOrder(pieces, d)` | `boxes = ceil(pieces / pieces_per_box)`, `fullPallets = floor(boxes / boxes_per_pallet)`, `leftoverBoxes = boxes % boxes_per_pallet`, `packets = boxes × packets_per_box` (или `null`, если поле справочника не заполнено), `tapeKg` — лента (кг) по формуле калькулятора ленты: `(avg_weight × pieces / 1000) / (1 − waste_percent/100) × 1.05` (или `null`, если вес/отходность не заполнены либо отходность ≥ 100 %). |
 | `renderShiftOrder()` | Рендерит два блока: «За смену» (`FULL_SHIFT_MINUTES = 710`) и «На партию» (если введено количество штук). |
-| `orderBlockLines()` / `sizeNote()` | Строки отчёта: количество + размер из справочника; при отсутствии данных — пометка `.order-muted` («нет карточки в справочнике» / «размер не указан…»). |
+| `orderBlockLines()` / `sizeNote()` | Строки отчёта: количество + размер из справочника + строка «Лента: N кг»; при отсутствии данных — пометка `.order-muted` («нет карточки в справочнике» / «размер не указан…» / «нет среднего веса/отходности»). |
 | `buildOrderText()` / `copyShiftOrder()` | Текстовая заявка для склада и копирование в буфер (с fallback через `<textarea>`). |
 
-Формулы: штук за смену = `floor(710 × cycles_per_min × cavitations)`; простои **не** вычитаются — материалы заказываются на полную смену. Блок «Баланс смены» и калькулятор ленты не затронуты.
+Формулы: штук за смену = `floor(710 × cycles_per_min × cavitations)`; простои **не** вычитаются — материалы заказываются на полную смену. Лента считается офлайн по той же формуле, что серверный `/api/tape-calculation` (прямой расчёт). Блок «Баланс смены» и калькулятор ленты не затронуты.
 
 ### Управление продуктами и станками
 

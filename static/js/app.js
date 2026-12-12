@@ -1390,6 +1390,18 @@ function getOrderData() {
 // Ключевые числа заказа на заданное количество штук
 function computeOrder(pieces, d) {
   const boxes = Math.ceil(pieces / d.piecesPerBox);
+  // Лента (кг) — та же формула, что в калькуляторе ленты (/api/tape-calculation):
+  // чистый вес партии / (1 − отходность) × техн. коэффициент 1.05.
+  let tapeKg = null;
+  if (
+    d.product &&
+    d.product.avg_weight != null &&
+    d.product.waste_percent != null &&
+    d.product.waste_percent < 100
+  ) {
+    const pureKg = (d.product.avg_weight * pieces) / 1000;
+    tapeKg = (pureKg / (1 - d.product.waste_percent / 100)) * 1.05;
+  }
   return {
     pieces,
     boxes,
@@ -1399,11 +1411,16 @@ function computeOrder(pieces, d) {
       d.product && d.product.packets_per_box != null
         ? boxes * d.product.packets_per_box
         : null,
+    tapeKg,
   };
 }
 
 function fmtNum(n) {
   return n.toLocaleString("ru-RU");
+}
+
+function fmtKg(n) {
+  return n.toLocaleString("ru-RU", { maximumFractionDigits: 1 });
 }
 
 function sizeNote(value) {
@@ -1437,6 +1454,16 @@ function orderBlockLines(order, d, title) {
   let palletLine = `Паллеты: ${fmtNum(order.fullPallets)} полн.`;
   if (order.leftoverBoxes > 0) palletLine += ` + ${fmtNum(order.leftoverBoxes)} кор.`;
   lines.push(`<div class="order-line">${palletLine}</div>`);
+
+  if (order.tapeKg != null) {
+    lines.push(
+      `<div class="order-line">Лента: <b>${fmtKg(order.tapeKg)} кг</b> \u00b7 <span class="order-muted">вес ${d.product.avg_weight} г, отход ${d.product.waste_percent}%</span></div>`,
+    );
+  } else {
+    lines.push(
+      '<div class="order-line"><span class="order-muted">Лента: в справочнике нет среднего веса/отходности</span></div>',
+    );
+  }
 
   return lines;
 }
@@ -1505,6 +1532,7 @@ function buildOrderText() {
     let palletLine = `Паллеты: ${fmtNum(order.fullPallets)} полн.`;
     if (order.leftoverBoxes > 0) palletLine += ` + ${fmtNum(order.leftoverBoxes)} кор.`;
     lines.push(palletLine);
+    if (order.tapeKg != null) lines.push(`Лента: ${fmtKg(order.tapeKg)} кг`);
   };
 
   const shiftPieces = Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
