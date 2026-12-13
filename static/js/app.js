@@ -2069,66 +2069,79 @@ async function calculateTape() {
     return;
   }
 
-  try {
-    const payload = {
-      avg_weight: avgWeight,
-      waste_percent: wastePercent,
-    };
+  if (wastePercent >= 100) {
+    showNotification("Отходность должна быть меньше 100%", "error");
+    return;
+  }
 
-    if (hasPieces) {
-      payload.required_pieces = requiredPieces;
-    } else {
-      payload.tape_available = tapeAvailable;
-    }
+  // Расчёт выполняется в браузере (формула идентична /api/tape-calculation),
+  // поэтому работает мгновенно и без интернета.
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const forwardEl = document.getElementById("forwardResults");
+  const reverseEl = document.getElementById("reverseResults");
 
-    const response = await customFetch("/api/tape-calculation", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+  if (hasPieces) {
+    // Прямой расчёт: изделия → лента
+    const pureKg = (avgWeight * requiredPieces) / 1000;
+    const tapeNeeded = (pureKg / (1 - wastePercent / 100)) * 1.05;
 
-    const result = await response.json();
-    const forwardEl = document.getElementById("forwardResults");
-    const reverseEl = document.getElementById("reverseResults");
-
-    if (hasPieces) {
-      // Прямой расчёт: изделия → лента
-      document.getElementById("tapeNeeded").textContent =
-        result.tape_needed.toLocaleString("ru-RU");
-      document.getElementById("tapePlus10").textContent =
-        result.tape_plus_10.toLocaleString("ru-RU");
-      forwardEl.style.display = "block";
-      reverseEl.style.display = "none";
-    } else {
-      // Обратный расчёт: лента → изделия
-      document.getElementById("piecesPossible").textContent =
-        result.pieces_possible.toLocaleString("ru-RU");
-      forwardEl.style.display = "none";
-      reverseEl.style.display = "block";
-    }
-    // Общий отход / дроблёнка
+    document.getElementById("tapeNeeded").textContent =
+      round2(tapeNeeded).toLocaleString("ru-RU");
+    document.getElementById("tapePlus10").textContent =
+      round2(tapeNeeded * 1.1).toLocaleString("ru-RU");
     document.getElementById("droblenkaValue").textContent =
-      result.droblenka_output.toLocaleString("ru-RU");
-    document.getElementById("droblenkaCard").style.display = "block";
+      round2(tapeNeeded - pureKg).toLocaleString("ru-RU");
+    forwardEl.style.display = "block";
+    reverseEl.style.display = "none";
+  } else {
+    // Обратный расчёт: лента → изделия
+    const pureKg = (tapeAvailable / 1.05) * (1 - wastePercent / 100);
+    const piecesPossible = Math.floor((pureKg * 1000) / avgWeight);
 
-    // Вес рулона (если заполнены толщина намотки и ширина)
-    const tapeType = getSelectedTapeType();
-    const rollWeight = calculateRollWeight(thicknessCm, widthCm, tapeType);
-    if (rollWeight !== null) {
-      document.getElementById("rollWeightValue").textContent =
-        rollWeight.toLocaleString("ru-RU", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        });
-      document.getElementById("rollWeightCard").style.display = "block";
-    } else {
-      document.getElementById("rollWeightCard").style.display = "none";
+    document.getElementById("piecesPossible").textContent =
+      piecesPossible.toLocaleString("ru-RU");
+    document.getElementById("droblenkaValue").textContent =
+      round2(tapeAvailable - (piecesPossible * avgWeight) / 1000).toLocaleString(
+        "ru-RU",
+      );
+    forwardEl.style.display = "none";
+    reverseEl.style.display = "block";
+  }
+  document.getElementById("droblenkaCard").style.display = "block";
+
+  // Вес рулона (если заполнены толщина намотки и ширина)
+  const tapeType = getSelectedTapeType();
+  const rollWeight = calculateRollWeight(thicknessCm, widthCm, tapeType);
+  if (rollWeight !== null) {
+    document.getElementById("rollWeightValue").textContent =
+      rollWeight.toLocaleString("ru-RU", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    document.getElementById("rollWeightCard").style.display = "block";
+  } else {
+    document.getElementById("rollWeightCard").style.display = "none";
+  }
+
+  document.getElementById("tapeResults").style.display = "grid";
+  showNotification("Расчет выполнен", "success");
+
+  // История расчётов (только прямой расчёт) пишется на сервер в фоне:
+  // не ждём ответ, при отсутствии сети запись просто не сохраняется.
+  if (hasPieces) {
+    try {
+      fetch("/api/tape-calculation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          avg_weight: avgWeight,
+          waste_percent: wastePercent,
+          required_pieces: requiredPieces,
+        }),
+      }).catch(() => {});
+    } catch (_) {
+      /* логирование не должно влиять на расчёт */
     }
-
-    document.getElementById("tapeResults").style.display = "grid";
-    showNotification("Расчет выполнен", "success");
-  } catch (error) {
-    showNotification("Ошибка расчета", "error");
   }
 }
 
