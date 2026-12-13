@@ -1238,6 +1238,10 @@ function calculateProduction(machineId) {
   const boxesPerPallet = parseInt(document.getElementById(`boxesPerPallet${machineId}`).value) || 1;
 
   if (cavitations <= 0 || cyclesPerMin <= 0) {
+    showNotification(
+      "Заполните кавитации и такты/мин (или выберите изделие из справочника)",
+      "error",
+    );
     document.getElementById(`pallets${machineId}`).textContent = "0";
     document.getElementById(`boxes${machineId}`).textContent = "0";
     document.getElementById(`pieces${machineId}`).textContent = "0";
@@ -1247,6 +1251,7 @@ function calculateProduction(machineId) {
   // Определяем оставшееся время до конца смены (дублирует get_current_shift из app.py)
   const remainingMinutes = getRemainingShiftMinutes();
   if (remainingMinutes <= 0) {
+    showNotification("Смена окончена — считать нечего", "info");
     document.getElementById(`pallets${machineId}`).textContent = "0";
     document.getElementById(`boxes${machineId}`).textContent = "0";
     document.getElementById(`pieces${machineId}`).textContent = "0";
@@ -2029,6 +2034,12 @@ async function calculateTape() {
   const hasTape = tapeAvailable && tapeAvailable > 0;
   const hasRollDims = thicknessCm && thicknessCm > 0 && widthCm && widthCm > 0;
 
+  // Убираем предыдущий результат: карточка другого режима (или прошлого
+  // расчёта при ошибке валидации) не должна оставаться на экране.
+  ["forwardResults", "reverseResults", "droblenkaCard", "rollWeightCard"].forEach(
+    (id) => (document.getElementById(id).style.display = "none"),
+  );
+
   // Если заполнены только толщина/ширина — режим расчёта веса рулона
   if (
     !avgWeight &&
@@ -2676,10 +2687,49 @@ window.copyDowntimeReport = async function (machineId) {
 };
 
 if ("serviceWorker" in navigator) {
+  // Обновление — по явному нажатию пользователя: тихая перезагрузка на PWA
+  // зацикливалась, когда новый воркер не мог активироваться.
+  let applyingUpdate = false;
+
+  // Был ли воркер-контроллер на момент загрузки страницы. Если нет — это
+  // первая установка, баннер «есть обновление» показывать не нужно.
+  const hadControllerAtLoad = !!navigator.serviceWorker.controller;
+  let swRegistration = null;
+
+  function showUpdateBanner() {
+    if (document.getElementById("updateBanner")) return;
+
+    const banner = document.createElement("div");
+    banner.id = "updateBanner";
+    banner.className = "update-banner";
+
+    const text = document.createElement("span");
+    text.textContent = "Доступна новая версия";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-primary";
+    btn.textContent = "Обновить";
+    btn.addEventListener("click", () => {
+      const worker = swRegistration && swRegistration.waiting;
+      if (worker) {
+        applyingUpdate = true;
+        worker.postMessage({ type: "SKIP_WAITING" });
+      } else {
+        window.location.reload();
+      }
+    });
+
+    banner.appendChild(text);
+    banner.appendChild(btn);
+    document.body.appendChild(banner);
+  }
+
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("/sw.js")
       .then((reg) => {
+        swRegistration = reg;
         console.log("SW зарегистрирован успешно");
 
         // Проверяем наличие обновлений SW на сервере каждые 5 минут
@@ -2696,25 +2746,26 @@ if ("serviceWorker" in navigator) {
           if (!document.hidden) reg.update();
         });
 
-        // Слушаем появление нового сервис-воркера
-        // (перезагрузка — в обработчике controllerchange ниже)
+        // Новый воркер уже дожидается активации с прошлого визита
+        if (reg.waiting && hadControllerAtLoad) showUpdateBanner();
+
+        // Появился новый воркер: ждём завершения установки
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", () => {
+            if (worker.state === "installed" && hadControllerAtLoad) {
+              showUpdateBanner();
+            }
+          });
+        });
       })
       .catch((err) => console.error("Ошибка регистрации SW:", err));
   });
 
-  // Обработка фонового обновления
-  let refreshing = false;
-  // При первой установке SW делает clients.claim() и тоже вызывает
-  // controllerchange — перезагружать страницу из-за этого не нужно.
-  let hadController = !!navigator.serviceWorker.controller;
+  // Перезагружаем страницу только когда пользователь сам нажал «Обновить»
+  // (воркер получил SKIP_WAITING и активировался).
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController) {
-      hadController = true;
-      return;
-    }
-    if (!refreshing) {
-      refreshing = true;
-      window.location.reload();
-    }
+    if (applyingUpdate) window.location.reload();
   });
 }

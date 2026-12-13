@@ -1263,6 +1263,32 @@ header {
     border-left-color: var(--primary);
 }
 
+/* Баннер доступного обновления (новый сервис-воркер ждёт активации) */
+.update-banner {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-lg);
+    border-left: 4px solid var(--accent);
+    font-size: 0.9rem;
+    z-index: 1100;
+    max-width: calc(100vw - 24px);
+}
+
+.update-banner .btn {
+    flex: 0 0 auto;
+    padding: 6px 14px;
+    font-size: 0.85rem;
+}
+
 /* ===== Responsive ===== */
 @media (max-width: 480px) {
     .header-top h1 {
