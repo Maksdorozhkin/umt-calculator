@@ -1159,6 +1159,42 @@ function clearForm(machineId) {
   updateHourlyRate(machineId);
 }
 
+// Привязка выбранного изделия к машине (без правки справочника):
+// вызывается из «Посчитать», чтобы выбор переживал перезагрузку.
+// Ищем изделие в справочнике по точному имени; своего имени не создаём —
+// это задача «Сохранить».
+async function bindMachineProduct(machineId) {
+  try {
+    const name = document.getElementById(`productName${machineId}`).value.trim();
+    if (!name) return;
+
+    const product = productCache.find(
+      (p) => p.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (!product) {
+      showNotification(
+        `"${name}" нет в справочнике — выбор машины не сохранён (добавь через «Сохранить»)`,
+        "info",
+      );
+      return;
+    }
+
+    const cachedMap = getCachedMachineProducts();
+    if (cachedMap[String(machineId)]?.id === product.id) return; // уже привязано
+
+    cachedMap[String(machineId)] = product;
+    setCachedMachineProducts(cachedMap);
+
+    await customFetch(`/api/machine/${machineId}/product`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ product_id: product.id }),
+    });
+  } catch (error) {
+    console.warn("[bind] не удалось сохранить привязку:", error);
+  }
+}
+
 // Сохранение продукта
 async function saveProduct(machineId) {
   const name = document.getElementById(`productName${machineId}`).value.trim();
@@ -1247,6 +1283,10 @@ function calculateProduction(machineId) {
     document.getElementById(`pieces${machineId}`).textContent = "0";
     return;
   }
+
+  // «Посчитать» запоминает выбор: привязываем изделие к машине, не трогая
+  // справочник («Сохранить» — для правки базы).
+  bindMachineProduct(machineId);
 
   // Определяем оставшееся время до конца смены (дублирует get_current_shift из app.py)
   const remainingMinutes = getRemainingShiftMinutes();
