@@ -79,21 +79,35 @@
                         >
                     </div>
                     <div class="machine-body">
-                        <!-- Автокомплит -->
-                        <div class="autocomplete-wrapper">
-                            <div class="form-group">
+                        <!-- Автокомплит + требуемое количество (план) -->
+                        <div class="machine-name-row">
+                            <div class="autocomplete-wrapper">
+                                <div class="form-group">
+                                    <input
+                                        type="text"
+                                        id="productName{{ machine.id }}"
+                                        class="product-search"
+                                        placeholder="Наименование продукции"
+                                        autocomplete="off"
+                                        data-machine="{{ machine.id }}"
+                                    />
+                                    <div
+                                        class="autocomplete-list"
+                                        id="autocomplete{{ machine.id }}"
+                                    ></div>
+                                </div>
+                            </div>
+                            <div class="form-group machine-qty-group">
                                 <input
-                                    type="text"
-                                    id="productName{{ machine.id }}"
-                                    class="product-search"
-                                    placeholder="Наименование продукции"
+                                    type="number"
+                                    id="requiredQty{{ machine.id }}"
+                                    inputmode="numeric"
+                                    min="1"
+                                    step="1"
+                                    placeholder="Кол-во, шт"
                                     autocomplete="off"
-                                    data-machine="{{ machine.id }}"
+                                    title="Требуемое количество по плану. Если заполнено — заказ на смену и сводная заявка считаются по нему; если пусто — на всю смену"
                                 />
-                                <div
-                                    class="autocomplete-list"
-                                    id="autocomplete{{ machine.id }}"
-                                ></div>
                             </div>
                         </div>
 

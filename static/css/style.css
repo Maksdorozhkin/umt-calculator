@@ -270,6 +270,26 @@ header {
     position: relative;
 }
 
+/* Панель машины: наименование + требуемое количество (план) в одну строку */
+.machine-name-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.machine-name-row .autocomplete-wrapper {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.machine-qty-group {
+    flex: 0 0 92px;
+}
+
+.machine-qty-group input {
+    text-align: center;
+}
+
 .autocomplete-list {
     position: absolute;
     top: 100%;

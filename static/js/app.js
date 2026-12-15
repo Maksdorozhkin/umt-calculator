@@ -219,6 +219,7 @@ document.addEventListener("DOMContentLoaded", function () {
   setupItemsCalculator();
   setupShiftOrder();
   setupSummaryOrder();
+  setupPlannedQty();
   updateShiftDisplay();
   setInterval(updateShiftDisplay, 60000);
 
@@ -1388,6 +1389,41 @@ function resetCalculator(machineId) {
 // материалы заказываются на полную смену.
 const FULL_SHIFT_MINUTES = 710;
 
+// === Требуемое количество (план) по машине ===
+// Если поле «Кол-во, шт» в панели машины заполнено — «Заказ на смену» и
+// «Сводная заявка» считают тару по нему, а не по всей смене. Пусто — прежнее
+// поведение. Прогноз «до конца смены» это поле не учитывает.
+function getPlannedQty(machineId) {
+  const el = document.getElementById(`requiredQty${machineId}`);
+  if (!el) return 0;
+  const qty = parseInt(el.value);
+  return qty > 0 ? qty : 0;
+}
+
+// Значения переживают перезагрузку страницы (как остальные локальные кэши)
+const PLANNED_QTY_CACHE = "umt_planned_qty_cache";
+
+function setupPlannedQty() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(PLANNED_QTY_CACHE)) || {};
+  } catch {
+    saved = {};
+  }
+  for (let i = 1; i <= 7; i++) {
+    const el = document.getElementById(`requiredQty${i}`);
+    if (!el) continue;
+    if (saved[i] > 0) el.value = saved[i];
+    el.addEventListener("input", () => {
+      const cache = JSON.parse(localStorage.getItem(PLANNED_QTY_CACHE) || "{}");
+      const qty = parseInt(el.value);
+      if (qty > 0) cache[i] = qty;
+      else delete cache[i];
+      localStorage.setItem(PLANNED_QTY_CACHE, JSON.stringify(cache));
+    });
+  }
+}
+
 let orderMachineId = null;
 
 function setupShiftOrder() {
@@ -1519,12 +1555,17 @@ function renderShiftOrder() {
   document.getElementById("shiftOrderProduct").textContent = `Изделие: ${d.name}`;
 
   const shiftPieces = Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
-  const shiftOrder = computeOrder(shiftPieces, d);
-  const shiftTitle = `За смену (${FULL_SHIFT_MINUTES} мин \u00d7 ${d.cycles} такт/мин \u00d7 ${d.cavitations} кав.) \u2014 ${fmtNum(shiftPieces)} шт`;
+  const qty = getPlannedQty(orderMachineId);
+  const planPieces = qty > 0 ? qty : shiftPieces;
+  const planOrder = computeOrder(planPieces, d);
+  const planTitle =
+    qty > 0
+      ? `По плану — ${fmtNum(planPieces)} шт`
+      : `За смену (${FULL_SHIFT_MINUTES} мин \u00d7 ${d.cycles} такт/мин \u00d7 ${d.cavitations} кав.) \u2014 ${fmtNum(shiftPieces)} шт`;
   document.getElementById("shiftOrderShiftBlock").innerHTML = orderBlockLines(
-    shiftOrder,
+    planOrder,
     d,
-    shiftTitle,
+    planTitle,
   ).join("");
 
   const batchRaw = parseInt(document.getElementById("orderBatchInput").value);
@@ -1580,8 +1621,14 @@ function buildOrderText() {
     if (order.tapeKg != null) lines.push(`Лента: ${fmtKg(order.tapeKg)} кг`);
   };
 
-  const shiftPieces = Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
-  pushBlock(computeOrder(shiftPieces, d), `За смену \u2014 ${fmtNum(shiftPieces)} шт`);
+  const qty = getPlannedQty(orderMachineId);
+  const shiftPieces =
+    qty > 0 ? qty : Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
+  const blockTitle =
+    qty > 0
+      ? `По плану \u2014 ${fmtNum(shiftPieces)} шт`
+      : `За смену \u2014 ${fmtNum(shiftPieces)} шт`;
+  pushBlock(computeOrder(shiftPieces, d), blockTitle);
 
   const batchRaw = parseInt(document.getElementById("orderBatchInput").value);
   if (batchRaw > 0) {
@@ -1666,7 +1713,10 @@ function collectSummary() {
       continue;
     }
 
-    const pieces = Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
+    const qty = getPlannedQty(i);
+    // Штуки: есть план по количеству — считаем по нему, иначе вся смена (вниз)
+    const pieces =
+      qty > 0 ? qty : Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
     if (pieces <= 0) {
       noRateMachines.push(`М-${i}`);
       continue;
