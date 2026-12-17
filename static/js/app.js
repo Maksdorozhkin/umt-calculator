@@ -1309,6 +1309,10 @@ function addSheetPanel(sheetId, number, requiredQty) {
   tabBtn.textContent = `М-${number}`;
   document.getElementById("addSheetBtn").before(tabBtn);
 
+  // Номер в шапке панели — иначе клон тащит номер панели-источника
+  const numSpan = clone.querySelector(".sheet-number");
+  if (numSpan) numSpan.textContent = number;
+
   return clone;
 }
 
@@ -1899,7 +1903,7 @@ function openShiftOrder(machineId) {
     return;
   }
   orderMachineId = machineId;
-  document.getElementById("shiftOrderTitle").textContent = `\ud83d\udce6 Заказ на смену \u2014 М-${machineId}`;
+  document.getElementById("shiftOrderTitle").textContent = `\ud83d\udce6 Заказ на смену \u2014 М-${sheetNumber(machineId)}`;
   document.getElementById("orderBatchInput").value = "";
   renderShiftOrder();
   document.getElementById("shiftOrderModal").style.display = "flex";
@@ -1909,7 +1913,7 @@ function openShiftOrder(machineId) {
 function buildOrderText() {
   const d = getOrderData();
   const lines = [];
-  lines.push(`Заказ на смену \u2014 М-${orderMachineId}`);
+  lines.push(`Заказ на смену \u2014 М-${sheetNumber(orderMachineId)}`);
   lines.push(`Изделие: ${d.name}`);
 
   const pushBlock = (order, title) => {
@@ -2936,8 +2940,8 @@ async function loadReportData(machineId) {
   const reportEmpty = document.getElementById("reportEmpty");
   const tableBody = document.getElementById("reportTableBody");
 
-  // Показать заголовок с машиной
-  reportTitle.textContent = `📊 Отчет простоев — М-${machineId}`;
+  // Показать заголовок с номером листа
+  reportTitle.textContent = `📊 Отчет простоев — М-${sheetNumber(machineId)}`;
 
   // Показать контент
   reportContent.style.display = "block";
@@ -3025,7 +3029,7 @@ window.copyDowntimeReport = async function (machineId) {
     };
 
     let lines = [];
-    lines.push(`Отчет простоев — М-${machineId}`);
+    lines.push(`Отчет простоев — М-${sheetNumber(machineId)}`);
     lines.push(`Дата: ${dateStr}`);
     lines.push(`Всего записей: ${downtimes.length}`);
 
