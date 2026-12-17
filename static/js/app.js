@@ -986,6 +986,7 @@ function setupReferencePanel() {
   const form = document.getElementById("addProductForm");
   const titleEl = document.getElementById("productModalTitle");
   const submitBtn = document.getElementById("saveProductBtn");
+  const searchInput = document.getElementById("referenceSearch");
 
   const setField = (id, value) => {
     document.getElementById(id).value = value == null ? "" : value;
@@ -1026,6 +1027,10 @@ function setupReferencePanel() {
 
   if (addBtn) {
     addBtn.addEventListener("click", () => openModal(null));
+  }
+  // Поиск по справочнику — фильтрация уже загруженного списка (офлайн)
+  if (searchInput) {
+    searchInput.addEventListener("input", () => loadProductList());
   }
   if (closeBtn) {
     closeBtn.addEventListener("click", closeModal);
@@ -1126,7 +1131,25 @@ async function loadProductList() {
     return;
   }
 
-  list.innerHTML = productCache
+  const searchEl = document.getElementById("referenceSearch");
+  const query = (searchEl && searchEl.value.trim().toLowerCase()) || "";
+  // Подстрока по наименованию без учёта регистра
+  const items = query
+    ? productCache.filter((p) => p.name.toLowerCase().includes(query))
+    : productCache;
+
+  if (items.length === 0) {
+    list.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-icon">🔍</div>
+                <p>Ничего не найдено</p>
+                <p style="font-size: 0.8rem; margin-top: 4px;">Попробуйте другой запрос</p>
+            </div>
+        `;
+    return;
+  }
+
+  list.innerHTML = items
     .map(
       (p) => `
         <div class="product-item">

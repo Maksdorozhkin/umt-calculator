@@ -1098,6 +1098,33 @@ header {
     margin-bottom: 16px;
 }
 
+.reference-search-group {
+    margin-bottom: 12px;
+}
+
+.reference-search-group input {
+    width: 100%;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    transition:
+        border-color var(--transition),
+        box-shadow var(--transition);
+    outline: none;
+}
+
+.reference-search-group input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.reference-search-group input::placeholder {
+    color: var(--text-muted);
+}
+
 .product-list {
     margin-top: 4px;
 }
