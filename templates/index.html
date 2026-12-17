@@ -52,9 +52,16 @@
                     class="tab-btn {% if loop.first %}active{% endif %}"
                     data-tab="machine{{ machine.id }}"
                 >
-                    М-{{ machine.id }}
+                    М-{{ machine.number }}
                 </button>
                 {% endfor %}
+                <button
+                    class="sheet-add-btn"
+                    id="addSheetBtn"
+                    title="Новый маршрутный лист"
+                >
+                    ＋
+                </button>
                 <button class="summary-btn" id="summaryOrderBtn">
                     📋 Сводная заявка
                 </button>
@@ -73,13 +80,35 @@
             >
                 <div class="machine-panel">
                     <div class="machine-header">
-                        <h2>Машина {{ machine.id }}</h2>
-                        <span class="machine-badge"
-                            >UMT-{{ '%02d'|format(machine.id) }}</span
+                        <h2>
+                            Лист М-<span class="sheet-number"
+                                >{{ machine.number }}</span
+                            >
+                        </h2>
+                        <div class="sheet-qty-group">
+                            <input
+                                type="number"
+                                id="requiredQty{{ machine.id }}"
+                                inputmode="numeric"
+                                min="1"
+                                step="1"
+                                placeholder="План, шт"
+                                value="{{ machine.required_qty or '' }}"
+                                autocomplete="off"
+                                title="Требуемое количество по плану. Если заполнено — заказ на смену и сводная заявка считаются по нему; если пусто — на всю смену"
+                            />
+                        </div>
+                        <button
+                            type="button"
+                            class="sheet-del-btn"
+                            data-machine="{{ machine.id }}"
+                            title="Удалить маршрутный лист"
                         >
+                            ✕
+                        </button>
                     </div>
                     <div class="machine-body">
-                        <!-- Автокомплит + требуемое количество (план) -->
+                        <!-- Наименование продукции (сверху, во всю ширину) -->
                         <div class="machine-name-row">
                             <div class="autocomplete-wrapper">
                                 <div class="form-group">
@@ -87,6 +116,7 @@
                                         type="text"
                                         id="productName{{ machine.id }}"
                                         class="product-search"
+                                        inputmode="numeric"
                                         placeholder="Наименование продукции"
                                         autocomplete="off"
                                         data-machine="{{ machine.id }}"
@@ -96,18 +126,6 @@
                                         id="autocomplete{{ machine.id }}"
                                     ></div>
                                 </div>
-                            </div>
-                            <div class="form-group machine-qty-group">
-                                <input
-                                    type="number"
-                                    id="requiredQty{{ machine.id }}"
-                                    inputmode="numeric"
-                                    min="1"
-                                    step="1"
-                                    placeholder="Кол-во, шт"
-                                    autocomplete="off"
-                                    title="Требуемое количество по плану. Если заполнено — заказ на смену и сводная заявка считаются по нему; если пусто — на всю смену"
-                                />
                             </div>
                         </div>
 
@@ -121,6 +139,7 @@
                                     <input
                                         type="number"
                                         id="cavitations{{ machine.id }}"
+                                        inputmode="numeric"
                                         min="1"
                                         value="1"
                                         required
@@ -131,6 +150,7 @@
                                     <input
                                         type="number"
                                         id="cycles{{ machine.id }}"
+                                        inputmode="decimal"
                                         step="0.1"
                                         min="0.1"
                                         required
@@ -143,6 +163,7 @@
                                     <input
                                         type="number"
                                         id="piecesPerBox{{ machine.id }}"
+                                        inputmode="numeric"
                                         min="1"
                                         value="1"
                                         required
@@ -153,6 +174,7 @@
                                     <input
                                         type="number"
                                         id="boxesPerPallet{{ machine.id }}"
+                                        inputmode="numeric"
                                         min="1"
                                         value="1"
                                         required

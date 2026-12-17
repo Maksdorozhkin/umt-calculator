@@ -13,7 +13,7 @@ from flask import (
     send_from_directory,
 )
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 app = Flask(__name__)
 # URI можно переопределить через окружение (тесты используют отдельную БД)
@@ -70,6 +70,22 @@ class TapeCalculation(db.Model):
     result_tape = db.Column(db.Float, nullable=False)
     result_tape_plus_10 = db.Column(db.Float, nullable=False)
     timestamp = db.Column(db.DateTime, default=datetime.now)
+
+
+class RouteSheet(db.Model):
+    """Маршрутный лист смены.
+
+    id выдаёт клиент (Date.now-based, < 2^53) — это позволяет ставить простои
+    на лист до подтверждения его создания сервером. Номер М-N выдаёт сервер
+    (max+1 в рамках смены), чтобы два телефона не создали лист с одним номером.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    shift_start = db.Column(db.DateTime, nullable=False, index=True)
+    number = db.Column(db.Integer, nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("product.id"), nullable=True)
+    required_qty = db.Column(db.Integer)  # «Кол-во, шт» плана листа
+    __table_args__ = (db.UniqueConstraint("shift_start", "number"),)
 
 
 MACHINES = [1, 2, 3, 4, 5, 6, 7]
@@ -174,6 +190,58 @@ def get_current_shift():
     return shift_type, shift_end
 
 
+def get_shift_start():
+    """Начало текущей смены (08:00 или 20:00) — ключ смены для маршрутных листов."""
+    now = datetime.now()
+    if 8 <= now.hour < 20:
+        return now.replace(hour=8, minute=0, second=0, microsecond=0)
+    if now.hour >= 20:
+        return now.replace(hour=20, minute=0, second=0, microsecond=0)
+    return (now - timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
+
+
+def sheet_to_dict(sheet):
+    """Единая сериализация маршрутного листа."""
+    product = db.session.get(Product, sheet.product_id) if sheet.product_id else None
+    return {
+        "id": sheet.id,
+        "number": sheet.number,
+        "product_id": sheet.product_id,
+        "product_name": product.name if product else None,
+        "required_qty": sheet.required_qty,
+    }
+
+
+def ensure_first_sheet(shift_start):
+    """Гарантирует наличие М-1 в начале смены.
+
+    Два телефона могут открыть главную одновременно — unique(shift_start, number)
+    тогда ловит гонку, и вторая вставка молча откатывается.
+    """
+    if RouteSheet.query.filter_by(shift_start=shift_start).first():
+        return
+    try:
+        create_sheet(shift_start)
+    except IntegrityError:
+        db.session.rollback()
+
+
+def create_sheet(shift_start, sheet_id=None):
+    """Создаёт лист смены с следующим свободным номером (max+1)."""
+    max_number = (
+        db.session.query(db.func.max(RouteSheet.number))
+        .filter(RouteSheet.shift_start == shift_start)
+        .scalar()
+        or 0
+    )
+    sheet = RouteSheet(shift_start=shift_start, number=max_number + 1)
+    if sheet_id is not None:
+        sheet.id = sheet_id
+    db.session.add(sheet)
+    db.session.commit()
+    return sheet
+
+
 def calculate_production(product, machine_id):
     """Рассчитывает прогноз выпуска со станка до конца смены.
 
@@ -264,13 +332,23 @@ def manifest():
 @app.route("/")
 def index():
     shift_type, _ = get_current_shift()
+    # Панели главной страницы — маршрутные листы текущей смены.
+    # М-1 создаётся сразу, если смена ещё пуста.
+    shift_start = get_shift_start()
+    ensure_first_sheet(shift_start)
     machines = []
-    for machine_id in MACHINES:
-        machine_product = MachineProduct.query.filter_by(machine_id=machine_id).first()
-        current_product = None
-        if machine_product and machine_product.product_id:
-            current_product = db.session.get(Product, machine_product.product_id)
-        machines.append({"id": machine_id, "current_product": current_product})
+    for sheet in RouteSheet.query.filter_by(shift_start=shift_start).order_by(RouteSheet.number):
+        current_product = (
+            db.session.get(Product, sheet.product_id) if sheet.product_id else None
+        )
+        machines.append(
+            {
+                "id": sheet.id,
+                "number": sheet.number,
+                "required_qty": sheet.required_qty,
+                "current_product": current_product,
+            }
+        )
 
     all_products = Product.query.order_by(Product.name).all()
     return render_template(
@@ -395,6 +473,75 @@ def get_machine_product(machine_id):
         if product:
             return jsonify(product_to_dict(product))
     return jsonify({"error": "Нет назначенного продукта"})
+
+
+# ── Маршрутные листы смены ──────────────────────────────────────
+
+
+@app.route("/api/sheets")
+def get_sheets():
+    shift_start = get_shift_start()
+    ensure_first_sheet(shift_start)
+    sheets = (
+        RouteSheet.query.filter_by(shift_start=shift_start)
+        .order_by(RouteSheet.number)
+        .all()
+    )
+    return jsonify([sheet_to_dict(s) for s in sheets])
+
+
+@app.route("/api/sheets", methods=["POST"])
+def add_sheet():
+    """Создаёт лист. id присылает клиент (для офлайна); если он уже есть —
+    возвращает существующий лист (идемпотентно при повторной отправке очереди)."""
+    try:
+        shift_start = get_shift_start()
+        data = request.get_json(silent=True) or {}
+        sheet_id = data.get("id")
+        if sheet_id is not None:
+            existing = db.session.get(RouteSheet, int(sheet_id))
+            if existing:
+                return jsonify(sheet_to_dict(existing))
+        sheet = create_sheet(shift_start, sheet_id)
+        return jsonify(sheet_to_dict(sheet))
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route("/api/sheets/<int:sheet_id>", methods=["PATCH"])
+def update_sheet(sheet_id):
+    """Меняет поля листа: product_id, required_qty (присутствующие в теле)."""
+    try:
+        sheet = db.session.get(RouteSheet, sheet_id)
+        if not sheet:
+            return jsonify({"success": False, "error": "Лист не найден"}), 404
+        data = request.get_json(silent=True) or {}
+        if "product_id" in data:
+            sheet.product_id = data["product_id"]
+        if "required_qty" in data:
+            value = data["required_qty"]
+            sheet.required_qty = int(value) if value not in (None, "") else None
+        db.session.commit()
+        return jsonify(sheet_to_dict(sheet))
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route("/api/sheets/<int:sheet_id>", methods=["DELETE"])
+def delete_sheet(sheet_id):
+    """Удаляет только лист; простои остаются в БД как история смены."""
+    try:
+        sheet = db.session.get(RouteSheet, sheet_id)
+        if not sheet:
+            return jsonify({"success": False, "error": "Лист не найден"}), 404
+        db.session.delete(sheet)
+        db.session.commit()
+        return jsonify({"success": True})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @app.route("/api/downtime", methods=["POST"])
@@ -624,6 +771,7 @@ def reset_database():
         MachineProduct.query.delete()
         Product.query.delete()
         TapeCalculation.query.delete()
+        RouteSheet.query.delete()
         db.session.commit()
         return jsonify({"success": True, "message": "База данных очищена"})
     except Exception as e:

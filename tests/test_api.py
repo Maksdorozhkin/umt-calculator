@@ -350,12 +350,62 @@ class TapeApiTests(DbTestCase):
         self.assertFalse(r.get_json()["success"])
 
 
+class RouteSheetApiTests(DbTestCase):
+    def test_get_creates_first_sheet(self):
+        body = self.client.get("/api/sheets").get_json()
+        self.assertEqual(len(body), 1)
+        self.assertEqual(body[0]["number"], 1)
+
+    def test_post_with_client_id_is_idempotent(self):
+        self.client.get("/api/sheets")  # создаёт М-1
+        r1 = self.client.post("/api/sheets", json={"id": 1234567890123}).get_json()
+        self.assertEqual(r1["id"], 1234567890123)
+        self.assertEqual(r1["number"], 2)  # М-1 уже занят
+        r2 = self.client.post("/api/sheets", json={"id": 1234567890123}).get_json()
+        self.assertEqual(r2["id"], 1234567890123)
+        self.assertEqual(app_module.RouteSheet.query.count(), 2)
+
+    def test_number_increments(self):
+        self.client.get("/api/sheets")
+        r = self.client.post("/api/sheets", json={}).get_json()
+        self.assertEqual(r["number"], 2)
+
+    def test_patch_fields(self):
+        sheet = self.client.get("/api/sheets").get_json()[0]
+        p = self.make_product()
+        body = self.client.patch(
+            f"/api/sheets/{sheet['id']}",
+            json={"product_id": p.id, "required_qty": 50000},
+        ).get_json()
+        self.assertEqual(body["product_id"], p.id)
+        self.assertEqual(body["product_name"], p.name)
+        self.assertEqual(body["required_qty"], 50000)
+        # required_qty можно сбросить
+        body = self.client.patch(
+            f"/api/sheets/{sheet['id']}", json={"required_qty": None}
+        ).get_json()
+        self.assertIsNone(body["required_qty"])
+
+    def test_delete_keeps_downtime_history(self):
+        sheet = self.client.get("/api/sheets").get_json()[0]
+        self.add_downtime(sheet["id"], datetime(2025, 6, 15, 10, 0), 10)
+        r = self.client.delete(f"/api/sheets/{sheet['id']}")
+        self.assertTrue(r.get_json()["success"])
+        self.assertEqual(app_module.RouteSheet.query.count(), 0)
+        self.assertEqual(app_module.DowntimeLog.query.count(), 1)
+
+    def test_delete_missing_404(self):
+        r = self.client.delete("/api/sheets/999999")
+        self.assertEqual(r.status_code, 404)
+
+
 class MiscRoutesTests(DbTestCase):
-    def test_index_renders_seven_machines_and_day_theme(self):
+    def test_index_renders_route_sheet_and_day_theme(self):
         html = self.client.get("/").get_data(as_text=True)
-        for i in range(1, 8):
-            self.assertIn(f"UMT-{i:02d}", html)
-            self.assertIn(f'id="machine{i}"', html)
+        # М-1 создаётся автоматически, панель рендерится по номеру листа
+        self.assertIn("М-1", html)
+        self.assertIn("Лист М-", html)
+        self.assertIn("addSheetBtn", html)
         # NOW = 12:00 → дневная смена → светлая тема
         self.assertIn('data-theme="light"', html)
         self.assertIn("Дневная", html)
@@ -388,7 +438,8 @@ class MiscRoutesTests(DbTestCase):
         r = self.client.post("/api/reset-database")
         self.assertTrue(r.get_json()["success"])
         for model in (app_module.Product, app_module.DowntimeLog,
-                      app_module.MachineProduct, app_module.TapeCalculation):
+                      app_module.MachineProduct, app_module.TapeCalculation,
+                      app_module.RouteSheet):
             self.assertEqual(model.query.count(), 0)
 
 

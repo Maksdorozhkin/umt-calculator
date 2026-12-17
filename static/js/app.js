@@ -16,6 +16,33 @@ const CACHE_PRODUCTS_KEY = "umt_products_cache";
 const CACHE_MACHINE_PRODUCT_KEY = "umt_machine_product_cache";
 const CACHE_DOWNTIME_KEY = "umt_downtime_cache";
 const CACHE_BALANCE_KEY = "umt_balance_cache"; // { "1": 100, "3": 250 }
+const CACHE_SHEETS_KEY = "umt_sheets_cache"; // маршрутные листы смены
+
+// ==================== МАРШРУТНЫЕ ЛИСТЫ ====================
+// Панели главной страницы — маршрутные листы смены. Номер М-N выдаёт сервер,
+// id листа генерирует клиент (Date.now), поэтому простои можно ставить
+// до подтверждения создания листа сервером (офлайн-режим).
+let sheets = [];
+let sheetsPromise = null;
+
+// Эталон панели листа (клон первой серверной панели) — нужен, чтобы создать
+// лист, когда в DOM не осталось ни одной панели (например, после удаления всех).
+let sheetTemplate = null;
+let sheetTemplateId = null;
+
+// Id всех панелей машин, присутствующих в DOM (строки)
+function machineIds() {
+  return [
+    ...document.querySelectorAll("main .tab-content[id^='machine']"),
+  ].map((el) => el.id.slice(7));
+}
+
+// Номер листа М-N по id панели (для подписей в заявках)
+function sheetNumber(machineId) {
+  const panel = document.getElementById(`machine${machineId}`);
+  const el = panel && panel.querySelector(".sheet-number");
+  return el ? el.textContent : machineId;
+}
 
 /**
  * customFetch — wrapper around fetch().
@@ -120,7 +147,14 @@ async function reloadCachesAfterSync() {
   } catch {
     // products не критичны
   }
-  for (let i = 1; i <= 7; i++) {
+  // Список листов мог измениться с другого телефона — обновляем панели
+  sheetsPromise = null;
+  try {
+    await loadSheetsOnce();
+  } catch {
+    // sheets не критичны
+  }
+  for (const i of machineIds()) {
     try {
       await loadDowntimeLog(i);
     } catch {
@@ -209,25 +243,23 @@ document.addEventListener("DOMContentLoaded", function () {
   productCache = getCachedProducts();
 
   setupTabs();
-  setupDowntimeSelectors();
-  setupShiftBalance();
-  setupProductForms();
+  setupSheets();
   setupTapeForm();
-  setupAutocomplete();
-  setupTapeAutocomplete();
   setupReferencePanel();
   setupItemsCalculator();
   setupShiftOrder();
   setupSummaryOrder();
-  setupPlannedQty();
+  wireAllMachines();
   updateShiftDisplay();
   setInterval(updateShiftDisplay, 60000);
 
   // Данные берём из кэшей (off-line safe), обновление с сервера — в фоне.
   // Раньше весь init ждал ответа от сервера: при слабой сети интерфейс
   // не инициализировался вообще.
+  loadSheetsOnce().then(wireAllMachines);
   loadInitialData();
   loadProductCache();
+  setupTapeAutocomplete();
 
   // Очередь офлайн-запросов, оставшаяся с прошлой сессии
   if (getOfflineQueue().length > 0) {
@@ -272,9 +304,8 @@ function updateShiftDisplay() {
   time.textContent = `До конца: ${formatTimeShort(remaining)}`;
 
   // Обновление оставшегося времени и баланса для всех машин
-  for (let i = 1; i <= 7; i++) {
+  for (const i of machineIds()) {
     calculateShiftBalance(i);
-
   }
 }
 
@@ -319,7 +350,7 @@ function formatTimeShort(minutes) {
 
 function updateAvailableTime(machineId) {
   // Обновляем ВСЕ машины, а не только одну
-  for (let i = 1; i <= 7; i++) {
+  for (const i of machineIds()) {
     const totalEl = document.getElementById(`totalDowntime${i}`);
     if (!totalEl) continue;
 
@@ -406,36 +437,31 @@ function updateHourlyRate(machineId) {
   }
 }
 
-// Переключение вкладок
+// Переключение вкладок (делегирование — вкладки листов добавляются динамически)
 function setupTabs() {
-  const tabs = document.querySelectorAll(".tab-btn");
-  const contents = document.querySelectorAll(".tab-content");
-
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", function () {
-      const target = this.dataset.tab;
-
-      tabs.forEach((t) => t.classList.remove("active"));
-      contents.forEach((c) => c.classList.remove("active"));
-
-      this.classList.add("active");
-      const targetContent = document.getElementById(target);
-      if (targetContent) targetContent.classList.add("active");
-
-      if (
-        target !== "tape" &&
-        target !== "reference" &&
-        target !== "items-calc"
-      ) {
-        currentMachine = parseInt(target.replace("machine", ""));
-        loadMachineProduct(currentMachine);
-        loadDowntimeLog(currentMachine);
-        updateAvailableTime(currentMachine);
-      } else if (target === "reference") {
-        loadProductList();
-      }
-    });
+  document.addEventListener("click", function (e) {
+    const tab = e.target.closest(".tab-btn[data-tab]");
+    if (tab) activateTab(tab.dataset.tab);
   });
+}
+
+function activateTab(target) {
+  document.querySelectorAll(".tab-btn").forEach((t) => t.classList.remove("active"));
+  document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
+
+  const tabBtn = document.querySelector(`.tab-btn[data-tab="${target}"]`);
+  const targetContent = document.getElementById(target);
+  if (tabBtn) tabBtn.classList.add("active");
+  if (targetContent) targetContent.classList.add("active");
+
+  if (target !== "tape" && target !== "reference" && target !== "items-calc") {
+    currentMachine = target.replace("machine", "");
+    loadMachineProduct(currentMachine);
+    loadDowntimeLog(currentMachine);
+    updateAvailableTime(currentMachine);
+  } else if (target === "reference") {
+    loadProductList();
+  }
 }
 
 // загрузка кэша продуктов (localStorage → сервер)
@@ -461,59 +487,75 @@ async function loadProductCache() {
 }
 
 // Автокомплит, экономит время
-function setupAutocomplete() {
-  for (let i = 1; i <= 7; i++) {
-    const input = document.getElementById(`productName${i}`);
-    const list = document.getElementById(`autocomplete${i}`);
-    if (!input || !list) continue;
+// Все per-machine обвязки идемпотентны: панель листа может быть добавлена
+// в любой момент, повторная обвязка существующей панели не нужна.
+const wiredMachines = new Set();
 
-    input.addEventListener("input", function () {
-      const query = this.value.toLowerCase().trim();
-      if (!query) {
-        list.classList.remove("show");
-        return;
-      }
+function wireMachine(i) {
+  if (wiredMachines.has(String(i))) return;
+  wiredMachines.add(String(i));
+  wireMachineForm(i);
+  wireMachineDowntime(i);
+  wireMachineBalance(i);
+  wireMachineAutocomplete(i);
+  wirePlannedQty(i);
+}
 
-      const matches = productCache.filter((p) =>
-        p.name.toLowerCase().includes(query),
-      );
+function wireAllMachines() {
+  machineIds().forEach(wireMachine);
+}
 
-      if (matches.length === 0) {
-        list.classList.remove("show");
-        return;
-      }
+function wireMachineAutocomplete(i) {
+  const input = document.getElementById(`productName${i}`);
+  const list = document.getElementById(`autocomplete${i}`);
+  if (!input || !list) return;
 
-      list.innerHTML = matches
-        .map(
-          (p) =>
-            `<div class="autocomplete-item" data-id="${p.id}">${escapeHtml(p.name)}</div>`,
-        )
-        .join("");
-      list.classList.add("show");
-    });
+  input.addEventListener("input", function () {
+    const query = this.value.toLowerCase().trim();
+    if (!query) {
+      list.classList.remove("show");
+      return;
+    }
 
-    list.addEventListener("click", function (e) {
-      const item = e.target.closest(".autocomplete-item");
-      if (!item) return;
+    const matches = productCache.filter((p) =>
+      p.name.toLowerCase().includes(query),
+    );
 
-      const productId = item.dataset.id;
-      const product = productCache.find((p) => p.id == productId);
-      if (product) {
-        input.value = product.name;
-        fillProductData(i, product);
-        list.classList.remove("show");
-        showNotification(`Загружены данные для "${product.name}"`, "success");
-      }
-    });
+    if (matches.length === 0) {
+      list.classList.remove("show");
+      return;
+    }
 
-    input.addEventListener("blur", function () {
-      setTimeout(() => list.classList.remove("show"), 200);
-    });
+    list.innerHTML = matches
+      .map(
+        (p) =>
+          `<div class="autocomplete-item" data-id="${p.id}">${escapeHtml(p.name)}</div>`,
+      )
+      .join("");
+    list.classList.add("show");
+  });
 
-    input.addEventListener("focus", function () {
-      if (this.value.trim()) this.dispatchEvent(new Event("input"));
-    });
-  }
+  list.addEventListener("click", function (e) {
+    const item = e.target.closest(".autocomplete-item");
+    if (!item) return;
+
+    const productId = item.dataset.id;
+    const product = productCache.find((p) => p.id == productId);
+    if (product) {
+      input.value = product.name;
+      fillProductData(i, product);
+      list.classList.remove("show");
+      showNotification(`Загружены данные для "${product.name}"`, "success");
+    }
+  });
+
+  input.addEventListener("blur", function () {
+    setTimeout(() => list.classList.remove("show"), 200);
+  });
+
+  input.addEventListener("focus", function () {
+    if (this.value.trim()) this.dispatchEvent(new Event("input"));
+  });
 }
 
 // Автокомплит в калькуляторе ленты: при выборе изделия подставляем
@@ -606,75 +648,70 @@ function escapeHtml(text) {
 }
 
 // ==================== PRODUCT FORMS ====================
-function setupProductForms() {
-  for (let i = 1; i <= 7; i++) {
-    const form = document.getElementById(`productForm${i}`);
-    if (!form) continue;
+function wireMachineForm(i) {
+  const form = document.getElementById(`productForm${i}`);
+  if (!form) return;
 
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
-      saveProduct(i);
-    });
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    saveProduct(i);
+  });
 
-    // Кнопка расчета
-    const calcBtn = document.querySelector(`.calc-btn[data-machine="${i}"]`);
-    if (calcBtn)
-      calcBtn.addEventListener("click", () => calculateProduction(i));
+  // Кнопка расчета
+  const calcBtn = document.querySelector(`.calc-btn[data-machine="${i}"]`);
+  if (calcBtn) calcBtn.addEventListener("click", () => calculateProduction(i));
 
-    // Кнопка сброса
-    const resetBtn = document.querySelector(`.reset-btn[data-machine="${i}"]`);
-    if (resetBtn) resetBtn.addEventListener("click", () => resetCalculator(i));
+  // Кнопка сброса
+  const resetBtn = document.querySelector(`.reset-btn[data-machine="${i}"]`);
+  if (resetBtn) resetBtn.addEventListener("click", () => resetCalculator(i));
 
-    // Кнопка добавления простоя
-    const addBtn = document.querySelector(
-      `.add-downtime-btn[data-machine="${i}"]`,
-    );
-    if (addBtn) addBtn.addEventListener("click", () => logDowntime(i));
+  // Кнопка добавления простоя
+  const addBtn = document.querySelector(
+    `.add-downtime-btn[data-machine="${i}"]`,
+  );
+  if (addBtn) addBtn.addEventListener("click", () => logDowntime(i));
 
-    // Слушатели на поля формы для обновления "За смену" в реальном времени
-    const fields = [
-      `cavitations${i}`,
-      `cycles${i}`,
-      `piecesPerBox${i}`,
-      `boxesPerPallet${i}`,
-    ];
-    fields.forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener("input", () => {
-          updateShiftOutput(i);
-          calculateShiftBalance(i);
-        });
-        el.addEventListener("change", () => {
-          updateShiftOutput(i);
-          calculateShiftBalance(i);
-        });
-      }
-    });
-  }
+  // Слушатели на поля формы для обновления "За смену" в реальном времени
+  const fields = [
+    `cavitations${i}`,
+    `cycles${i}`,
+    `piecesPerBox${i}`,
+    `boxesPerPallet${i}`,
+  ];
+  fields.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener("input", () => {
+        updateShiftOutput(i);
+        calculateShiftBalance(i);
+      });
+      el.addEventListener("change", () => {
+        updateShiftOutput(i);
+        calculateShiftBalance(i);
+      });
+    }
+  });
 }
 
 // Видимость полей простоя
-function setupDowntimeSelectors() {
-  for (let i = 1; i <= 7; i++) {
-    const select = document.getElementById(`downtimeType${i}`);
-    const durationInput = document.getElementById(`downtimeDuration${i}`);
-    if (!select || !durationInput) continue;
+function wireMachineDowntime(i) {
+  const select = document.getElementById(`downtimeType${i}`);
+  const durationInput = document.getElementById(`downtimeDuration${i}`);
+  if (!select || !durationInput) return;
 
-    // Типы с фиксированной длительностью — скрываем поле ввода
-    const fixedTypes = new Set(["roller_7", "roller_15"]);
+  // Типы с фиксированной длительностью — скрываем поле ввода
+  const fixedTypes = new Set(["roller_7", "roller_15"]);
 
-    select.addEventListener("change", function () {
-      if (fixedTypes.has(this.value)) {
-        durationInput.style.display = "none";
-        durationInput.required = false;
-      } else {
-        // Все остальные — ручной ввод
-        durationInput.style.display = "block";
-        durationInput.required = true;
-      }
-    });
-  }
+  select.addEventListener("change", function () {
+    if (fixedTypes.has(this.value)) {
+      durationInput.style.display = "none";
+      durationInput.required = false;
+    } else {
+      // Все остальные — ручной ввод
+      durationInput.style.display = "block";
+      durationInput.required = true;
+    }
+  });
 }
 
 // === Хелпер: штуки → паллеты + коробки (округление до целой коробки вниз) ===
@@ -693,30 +730,28 @@ function formatPalletsBoxes(pallets, boxes) {
 }
 
 // === Баланс смены: инициализация + обработчики ввода факта выпуска ===
-function setupShiftBalance() {
-  for (let i = 1; i <= 7; i++) {
-    const palletsInput = document.getElementById(`factPallets${i}`);
-    const boxesInput = document.getElementById(`factBoxes${i}`);
-    if (!palletsInput || !boxesInput) continue;
+function wireMachineBalance(i) {
+  const palletsInput = document.getElementById(`factPallets${i}`);
+  const boxesInput = document.getElementById(`factBoxes${i}`);
+  if (!palletsInput || !boxesInput) return;
 
-    // Восстановить из кэша
-    const cached = getBalanceCache();
-    const saved = cached[String(i)];
-    if (saved && (saved.pallets > 0 || saved.boxes > 0)) {
-      palletsInput.value = saved.pallets;
-      boxesInput.value = saved.boxes;
-    }
-
-    // Обработчики ввода для обоих полей
-    const onInput = function () {
-      const p = parseInt(stripSpaces(palletsInput.value)) || 0;
-      const b = parseInt(stripSpaces(boxesInput.value)) || 0;
-      setBalanceCache(i, { pallets: p, boxes: b });
-      calculateShiftBalance(i);
-    };
-    palletsInput.addEventListener("input", onInput);
-    boxesInput.addEventListener("input", onInput);
+  // Восстановить из кэша
+  const cached = getBalanceCache();
+  const saved = cached[String(i)];
+  if (saved && (saved.pallets > 0 || saved.boxes > 0)) {
+    palletsInput.value = saved.pallets;
+    boxesInput.value = saved.boxes;
   }
+
+  // Обработчики ввода для обоих полей
+  const onInput = function () {
+    const p = parseInt(stripSpaces(palletsInput.value)) || 0;
+    const b = parseInt(stripSpaces(boxesInput.value)) || 0;
+    setBalanceCache(i, { pallets: p, boxes: b });
+    calculateShiftBalance(i);
+  };
+  palletsInput.addEventListener("input", onInput);
+  boxesInput.addEventListener("input", onInput);
 }
 
 // localStorage helpers для баланса — теперь хранит { pallets, boxes }
@@ -853,32 +888,21 @@ function getElapsedShiftMinutes() {
 
 
 
-// Аккордеон лога простоев
-document.addEventListener("DOMContentLoaded", () => {
-  document.querySelectorAll(".downtime-accordion-btn").forEach((btn) => {
-    btn.addEventListener("click", function () {
-      const machineId = this.dataset.machine;
-      const content = document.getElementById(`downtimeAccordion${machineId}`);
-      if (content) {
-        content.classList.toggle("collapsed");
-        this.textContent = content.classList.contains("collapsed") ? "⏱ Простои ▾" : "⏱ Простои ▴";
-      }
-    });
-  });
-
-  // Аккордеон баланса смены
-  document.querySelectorAll(".balance-accordion-btn").forEach((btn) => {
-    btn.addEventListener("click", function () {
-      const machineId = this.dataset.machine;
-      const content = document.getElementById(`balanceAccordion${machineId}`);
-      if (content) {
-        content.classList.toggle("collapsed");
-        this.textContent = content.classList.contains("collapsed")
-          ? "⚖️ Баланс смены ▾"
-          : "⚖️ Баланс смены ▴";
-      }
-    });
-  });
+// Аккордеоны панелей (делегирование — работает и для новых листов)
+document.addEventListener("click", (e) => {
+  const accBtn = e.target.closest(
+    ".downtime-accordion-btn, .balance-accordion-btn",
+  );
+  if (!accBtn) return;
+  const machineId = accBtn.dataset.machine;
+  const isBalance = accBtn.classList.contains("balance-accordion-btn");
+  const prefix = isBalance ? "balanceAccordion" : "downtimeAccordion";
+  const label = isBalance ? "⚖️ Баланс смены" : "⏱ Простои";
+  const content = document.getElementById(`${prefix}${machineId}`);
+  if (content) {
+    content.classList.toggle("collapsed");
+    accBtn.textContent = `${label} ${content.classList.contains("collapsed") ? "▾" : "▴"}`;
+  }
 });
 
 // Форма калькулятора ленты
@@ -1098,52 +1122,269 @@ async function loadProductList() {
     .join("");
 }
 
+// ==================== СОСТОЯНИЕ МАРШРУТНЫХ ЛИСТОВ ====================
+
+/** Обновить локальный список листов (изделие/количество) и persist */
+function setSheetProduct(machineId, productId, productName) {
+  const sheet = sheets.find((s) => String(s.id) === String(machineId));
+  if (!sheet) return;
+  if (productId !== undefined) sheet.product_id = productId;
+  if (productName !== undefined) sheet.product_name = productName;
+  localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
+}
+
+/** Один промис загрузки листов на сессию (init и loadMachineProduct делят его) */
+function loadSheetsOnce() {
+  if (!sheetsPromise) sheetsPromise = loadSheets();
+  return sheetsPromise;
+}
+
+/** Листы: сначала localStorage (офлайн), затем сервер; синхронизируем панели */
+async function loadSheets() {
+  try {
+    sheets = JSON.parse(localStorage.getItem(CACHE_SHEETS_KEY)) || [];
+  } catch {
+    sheets = [];
+  }
+  try {
+    const response = await customFetch("/api/sheets");
+    const fresh = await response.json();
+    if (Array.isArray(fresh) && fresh.length > 0) {
+      sheets = fresh;
+      localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(fresh));
+    }
+  } catch (error) {
+    console.warn("[offline] Листы смены не обновлены, использую кэш:", error.message);
+  }
+  syncSheetPanels();
+  return sheets;
+}
+
+/** Добавляем панели недостающих листов (сервер создал лист с другого телефона).
+ * Ничего не удаляем и не перезаписываем введённое. */
+function syncSheetPanels() {
+  for (const sheet of sheets) {
+    if (!document.getElementById(`machine${sheet.id}`)) {
+      addSheetPanel(sheet.id, sheet.number, sheet.required_qty);
+    } else {
+      updateSheetNumber(sheet.id, sheet.number);
+    }
+    wireMachine(sheet.id);
+  }
+}
+
+function updateSheetNumber(machineId, number) {
+  if (!number) return;
+  const tabBtn = document.querySelector(`.tab-btn[data-tab="machine${machineId}"]`);
+  if (tabBtn) tabBtn.textContent = `М-${number}`;
+  const panel = document.getElementById(`machine${machineId}`);
+  const span = panel && panel.querySelector(".sheet-number");
+  if (span) span.textContent = number;
+}
+
+/** Захватываем эталон панели, пока она есть в DOM (сервер всегда рендерит М-1). */
+function captureSheetTemplate() {
+  if (sheetTemplate) return;
+  const first = document.querySelector("main .tab-content[id^='machine']");
+  if (!first) return;
+  sheetTemplateId = first.id.slice(7);
+  sheetTemplate = first.cloneNode(true);
+}
+
+/** Клон последней панели (или эталона) → новая панель листа со сбросом значений. */
+function addSheetPanel(sheetId, number, requiredQty) {
+  const panels = document.querySelectorAll("main .tab-content[id^='machine']");
+  const last = panels[panels.length - 1];
+
+  // Источник клона: живая панель, иначе эталон (если все листы удалили).
+  const source = last || sheetTemplate;
+  if (!source) return null;
+  const oldId = (last ? last.id : `machine${sheetTemplateId}`).slice(7);
+
+  const clone = source.cloneNode(true);
+  clone.id = `machine${sheetId}`;
+  clone.classList.remove("active");
+
+  clone.querySelectorAll("[id]").forEach((el) => {
+    if (el.id.endsWith(oldId)) {
+      el.id = el.id.slice(0, el.id.length - oldId.length) + sheetId;
+    }
+  });
+  clone.querySelectorAll("[data-machine]").forEach((el) => {
+    if (el.dataset.machine === oldId) el.dataset.machine = String(sheetId);
+  });
+  clone.querySelectorAll("[onclick]").forEach((el) => {
+    el.setAttribute(
+      "onclick",
+      el.getAttribute("onclick").split(oldId).join(String(sheetId)),
+    );
+  });
+
+  // Вставляем клон В DOM ДО сброса — иначе getElementById ниже не найдёт его
+  // элементы (клон вне документа) и бросит исключение, панель не появится.
+  if (last) last.insertAdjacentElement("afterend", clone);
+  else document.querySelector("main").appendChild(clone);
+
+  // Обязательный сброс: клон тащит значения, логи и баланс панели-источника
+  clearForm(sheetId);
+  document.getElementById(`pallets${sheetId}`).textContent = "0";
+  document.getElementById(`boxes${sheetId}`).textContent = "0";
+  document.getElementById(`pieces${sheetId}`).textContent = "0";
+  document.getElementById(`results${sheetId}`).style.display = "none";
+  document.getElementById(`factPallets${sheetId}`).value = "";
+  document.getElementById(`factBoxes${sheetId}`).value = "";
+  document.getElementById(`downtimeNote${sheetId}`).value = "";
+  const durationInput = document.getElementById(`downtimeDuration${sheetId}`);
+  if (durationInput) {
+    durationInput.value = "";
+    durationInput.style.display = "none";
+    durationInput.required = false;
+  }
+  const typeSelect = document.getElementById(`downtimeType${sheetId}`);
+  if (typeSelect) typeSelect.value = "roller_7";
+  document.getElementById(`downtimeLog${sheetId}`).innerHTML = "";
+  document.getElementById(`totalDowntime${sheetId}`).textContent = "0 мин";
+  const autoComplete = document.getElementById(`autocomplete${sheetId}`);
+  if (autoComplete) {
+    autoComplete.innerHTML = "";
+    autoComplete.classList.remove("show");
+  }
+  const qtyInput = document.getElementById(`requiredQty${sheetId}`);
+  if (qtyInput) qtyInput.value = requiredQty || "";
+
+  // Вкладка «М-N» перед кнопкой «＋»
+  const tabBtn = document.createElement("button");
+  tabBtn.className = "tab-btn";
+  tabBtn.dataset.tab = `machine${sheetId}`;
+  tabBtn.textContent = `М-${number}`;
+  document.getElementById("addSheetBtn").before(tabBtn);
+
+  return clone;
+}
+
+/** Новый лист: id генерируем здесь (< 2^53, работает офлайн), номер — max+1.
+ * Ответ сервера уточняет номер, если параллельно лист создал другой телефон. */
+async function addSheet() {
+  const id = Date.now() + Math.floor(Math.random() * 1000);
+  const number = sheets.reduce((m, s) => Math.max(m, s.number || 0), 0) + 1;
+  const sheet = {
+    id,
+    number,
+    product_id: null,
+    product_name: null,
+    required_qty: null,
+  };
+  sheets.push(sheet);
+  localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
+
+  addSheetPanel(id, number, null);
+  wireMachine(id);
+  activateTab(`machine${id}`);
+  const input = document.getElementById(`productName${id}`);
+  if (input) input.focus();
+
+  try {
+    const response = await customFetch("/api/sheets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const saved = await response.json();
+    if (saved && saved.id) {
+      const local = sheets.find((s) => String(s.id) === String(id));
+      if (local) {
+        local.number = saved.number;
+        updateSheetNumber(id, saved.number);
+        localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
+      }
+    }
+  } catch {
+    // Офлайн — POST уйдёт в очередь, id тот же, сервер вернёт этот же лист
+  }
+}
+
+/** Удаление листа; простои остаются в БД как история смены */
+async function deleteSheet(machineId) {
+  const wasActive =
+    document.querySelector(".tab-btn.active")?.dataset.tab ===
+    `machine${machineId}`;
+  if (!confirm(`Удалить маршрутный лист М-${sheetNumber(machineId)}?`)) return;
+
+  try {
+    await customFetch(`/api/sheets/${machineId}`, { method: "DELETE" });
+  } catch {
+    // Офлайн — удаление уйдёт в очередь
+  }
+
+  const panel = document.getElementById(`machine${machineId}`);
+  if (panel) panel.remove();
+  const tabBtn = document.querySelector(`.tab-btn[data-tab="machine${machineId}"]`);
+  if (tabBtn) tabBtn.remove();
+
+  sheets = sheets.filter((s) => String(s.id) !== String(machineId));
+  localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
+
+  if (machineIds().length === 0) {
+    addSheet(); // смена всегда хотя бы с одним листом
+    return;
+  }
+  if (wasActive) activateTab(`machine${machineIds()[0]}`);
+}
+
+function setupSheets() {
+  captureSheetTemplate();
+  document.getElementById("addSheetBtn").addEventListener("click", addSheet);
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".sheet-del-btn");
+    if (btn) deleteSheet(btn.dataset.machine);
+  });
+}
+
 // Загрузка начальных данных
 async function loadInitialData() {
-  for (let i = 1; i <= 7; i++) {
+  for (const i of machineIds()) {
     await loadMachineProduct(i);
     await loadDowntimeLog(i);
     updateAvailableTime(i);
   }
 }
 
+// Изделие листа смены: серверный список листов → карточка справочника.
+// Если справочник ещё не подтянут, используем product_name из ответа сервера.
 async function loadMachineProduct(machineId) {
-  let product = null;
-
-  // Пытаемся загрузить с сервера
-  try {
-    const response = await customFetch(`/api/machine/${machineId}/product`);
-    product = await response.json();
-  } catch (error) {
-    console.warn(`[offline] Не удалось загрузить продукт для М-${machineId}, использую кэш`);
-  }
-
-  // Если сервер недоступен или ошибка — берём из localStorage
-  if (!product || product.error) {
-    const cachedMap = getCachedMachineProducts();
-    product = cachedMap[String(machineId)] || null;
-    if (!product) {
-      clearForm(machineId);
-      return;
+  let sheet = sheets.find((s) => String(s.id) === String(machineId));
+  if (!sheet) {
+    try {
+      await loadSheetsOnce();
+      sheet = sheets.find((s) => String(s.id) === String(machineId));
+    } catch {
+      // офлайн — остаёмся с локальными данными
     }
   }
+  if (!sheet) {
+    clearForm(machineId);
+    return;
+  }
 
-  // Сохраняем в кэш (при успехе с сервера обновляем)
-  if (!product.error) {
-    const cachedMap = getCachedMachineProducts();
-    cachedMap[String(machineId)] = product;
-    setCachedMachineProducts(cachedMap);
+  const product =
+    productCache.find((p) => p.id === sheet.product_id) ||
+    (sheet.product_name ? { name: sheet.product_name } : null);
+  if (!product) {
+    clearForm(machineId);
+    return;
   }
 
   document.getElementById(`productName${machineId}`).value = product.name;
-  document.getElementById(`cavitations${machineId}`).value =
-    product.cavitations;
-  document.getElementById(`cycles${machineId}`).value =
-    product.cycles_per_minute;
-  document.getElementById(`piecesPerBox${machineId}`).value =
-    product.pieces_per_box;
-  document.getElementById(`boxesPerPallet${machineId}`).value =
-    product.boxes_per_pallet;
+  if (product.cavitations !== undefined) {
+    document.getElementById(`cavitations${machineId}`).value =
+      product.cavitations;
+    document.getElementById(`cycles${machineId}`).value =
+      product.cycles_per_minute;
+    document.getElementById(`piecesPerBox${machineId}`).value =
+      product.pieces_per_box;
+    document.getElementById(`boxesPerPallet${machineId}`).value =
+      product.boxes_per_pallet;
+  }
 
   updateShiftOutput(machineId);
   updateHourlyRate(machineId);
@@ -1160,7 +1401,7 @@ function clearForm(machineId) {
   updateHourlyRate(machineId);
 }
 
-// Привязка выбранного изделия к машине (без правки справочника):
+// Привязка выбранного изделия к листу (без правки справочника):
 // вызывается из «Посчитать», чтобы выбор переживал перезагрузку.
 // Ищем изделие в справочнике по точному имени; своего имени не создаём —
 // это задача «Сохранить».
@@ -1174,20 +1415,19 @@ async function bindMachineProduct(machineId) {
     );
     if (!product) {
       showNotification(
-        `"${name}" нет в справочнике — выбор машины не сохранён (добавь через «Сохранить»)`,
+        `"${name}" нет в справочнике — выбор листа не сохранён (добавь через «Сохранить»)`,
         "info",
       );
       return;
     }
 
-    const cachedMap = getCachedMachineProducts();
-    if (cachedMap[String(machineId)]?.id === product.id) return; // уже привязано
+    const sheet = sheets.find((s) => String(s.id) === String(machineId));
+    if (sheet && sheet.product_id === product.id) return; // уже привязано
 
-    cachedMap[String(machineId)] = product;
-    setCachedMachineProducts(cachedMap);
+    setSheetProduct(machineId, product.id);
 
-    await customFetch(`/api/machine/${machineId}/product`, {
-      method: "POST",
+    await customFetch(`/api/sheets/${machineId}`, {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ product_id: product.id }),
     });
@@ -1230,19 +1470,17 @@ async function saveProduct(machineId) {
 
     const result = await response.json();
     if (result.success) {
-      // Обновляем кэш machine→product
-      const cachedMap = getCachedMachineProducts();
-      cachedMap[String(machineId)] = productData;
-      setCachedMachineProducts(cachedMap);
+      // Изделие листа = новое изделие справочника
+      setSheetProduct(machineId, result.id);
 
       try {
-        await customFetch(`/api/machine/${machineId}/product`, {
-          method: "POST",
+        await customFetch(`/api/sheets/${machineId}`, {
+          method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ product_id: result.id }),
         });
       } catch {
-        // Офлайн — mapping обновится при синхронизации
+        // Офлайн — привязка листа обновится при синхронизации
       }
 
       await loadProductCache();
@@ -1252,11 +1490,9 @@ async function saveProduct(machineId) {
       updateHourlyRate(machineId);
     }
   } catch (error) {
-    // Офлайн-режим: сохраняем в кэш и показываем предупреждение
+    // Офлайн-режим: показываем предупреждение, привязка листа — локально
     console.warn("[offline] Сохранение в очередь, сервер недоступен");
-    const cachedMap = getCachedMachineProducts();
-    cachedMap[String(machineId)] = productData;
-    setCachedMachineProducts(cachedMap);
+    setSheetProduct(machineId, null, name);
     showNotification(`"${name}" сохранён офлайн`, "info");
     updateShiftOutput(machineId);
     updateHourlyRate(machineId);
@@ -1400,28 +1636,47 @@ function getPlannedQty(machineId) {
   return qty > 0 ? qty : 0;
 }
 
-// Значения переживают перезагрузку страницы (как остальные локальные кэши)
+// Значения переживают перезагрузку страницы (как остальные локальные кэши).
+// Основное хранение — сервер (поле листа required_qty), кэш — страховка офлайн.
 const PLANNED_QTY_CACHE = "umt_planned_qty_cache";
 
-function setupPlannedQty() {
-  let saved = {};
-  try {
-    saved = JSON.parse(localStorage.getItem(PLANNED_QTY_CACHE)) || {};
-  } catch {
-    saved = {};
+function wirePlannedQty(i) {
+  const el = document.getElementById(`requiredQty${i}`);
+  if (!el) return;
+
+  // Серверное значение уже в value (риендер index.html / клон панели);
+  // локальный кэш — только если значение не удалось получить с сервера
+  if (!el.value) {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(PLANNED_QTY_CACHE)) || {};
+    } catch {
+      saved = {};
+    }
+    if (saved[String(i)] > 0) el.value = saved[String(i)];
   }
-  for (let i = 1; i <= 7; i++) {
-    const el = document.getElementById(`requiredQty${i}`);
-    if (!el) continue;
-    if (saved[i] > 0) el.value = saved[i];
-    el.addEventListener("input", () => {
-      const cache = JSON.parse(localStorage.getItem(PLANNED_QTY_CACHE) || "{}");
-      const qty = parseInt(el.value);
-      if (qty > 0) cache[i] = qty;
-      else delete cache[i];
-      localStorage.setItem(PLANNED_QTY_CACHE, JSON.stringify(cache));
-    });
-  }
+
+  el.addEventListener("input", () => {
+    const cache = JSON.parse(localStorage.getItem(PLANNED_QTY_CACHE) || "{}");
+    const qty = parseInt(el.value);
+    if (qty > 0) cache[String(i)] = qty;
+    else delete cache[String(i)];
+    localStorage.setItem(PLANNED_QTY_CACHE, JSON.stringify(cache));
+  });
+
+  el.addEventListener("change", () => {
+    const qty = parseInt(el.value);
+    const sheet = sheets.find((s) => String(s.id) === String(i));
+    if (sheet) {
+      sheet.required_qty = qty > 0 ? qty : null;
+      localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
+    }
+    customFetch(`/api/sheets/${i}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ required_qty: qty > 0 ? qty : null }),
+    }).catch(() => {});
+  });
 }
 
 let orderMachineId = null;
@@ -1435,11 +1690,10 @@ function setupShiftOrder() {
     orderMachineId = null;
   };
 
-  document.querySelectorAll(".order-btn").forEach((btn) =>
-    btn.addEventListener("click", () =>
-      openShiftOrder(Number(btn.dataset.machine)),
-    ),
-  );
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest(".order-btn");
+    if (btn) openShiftOrder(btn.dataset.machine);
+  });
 
   document.getElementById("closeShiftOrder").addEventListener("click", closeModal);
   document.getElementById("closeShiftOrderBtn").addEventListener("click", closeModal);
@@ -1693,7 +1947,7 @@ function setupSummaryOrder() {
     .addEventListener("click", copySummaryOrder);
 }
 
-// Обход всех машин: суммируем тару, группируя её по размерам из справочника.
+// Обход всех листов смены: суммируем тару, группируя её по размерам из справочника.
 function collectSummary() {
   const boxesBySize = new Map();
   const packetsBySize = new Map();
@@ -1704,12 +1958,13 @@ function collectSummary() {
   let fullPallets = 0;
   let leftoverBoxes = 0;
 
-  for (let i = 1; i <= 7; i++) {
+  for (const i of machineIds()) {
     if (!document.getElementById(`productName${i}`)) continue;
+    const label = `М-${sheetNumber(i)}`;
 
     const d = getOrderData(i);
     if (!d.name) {
-      emptyMachines.push(`М-${i}`);
+      emptyMachines.push(label);
       continue;
     }
 
@@ -1718,7 +1973,7 @@ function collectSummary() {
     const pieces =
       qty > 0 ? qty : Math.floor(FULL_SHIFT_MINUTES * d.cycles * d.cavitations);
     if (pieces <= 0) {
-      noRateMachines.push(`М-${i}`);
+      noRateMachines.push(label);
       continue;
     }
     const o = computeOrder(pieces, d);
@@ -1729,14 +1984,14 @@ function collectSummary() {
     if (o.packets != null) {
       packetsBySize.set(bagSize, (packetsBySize.get(bagSize) || 0) + o.packets);
     } else {
-      noPacketMachines.push(`М-${i}`);
+      noPacketMachines.push(label);
     }
 
     fullPallets += o.fullPallets;
     leftoverBoxes += o.leftoverBoxes;
 
     rows.push({
-      machineId: i,
+      number: sheetNumber(i),
       name: d.name,
       pieces,
       boxes: o.boxes,
@@ -1777,7 +2032,7 @@ function renderSummaryOrder() {
       why.push(`продукт не выбран: ${s.emptyMachines.join(", ")}`);
     const msg = why.length
       ? `Считать нечего · ${why.join(" · ")}`
-      : "Ни на одной машине не выбрано изделие — заполните калькуляторы М-1…М-7.";
+      : "Ни на одном листе не выбрано изделие — заполните калькуляторы или добавьте лист кнопкой «＋».";
     parts.push(
       `<div class="order-line"><span class="order-muted">${msg}</span></div>`,
     );
@@ -1809,10 +2064,10 @@ function renderSummaryOrder() {
         `<div class="order-line"><span class="order-muted">${notes.join(" · ")}</span></div>`,
       );
 
-    parts.push('<div class="order-section-title order-gap">По машинам</div>');
+    parts.push('<div class="order-section-title order-gap">По листам</div>');
     for (const r of s.rows) {
       // Штуки не показываем: сводная заявка — про тару, выпуск виден в калькуляторе.
-      let line = `М-${r.machineId}: ${escapeHtml(r.name)} — кор. <b>${fmtNum(r.boxes)}</b>`;
+      let line = `М-${r.number}: ${escapeHtml(r.name)} — кор. <b>${fmtNum(r.boxes)}</b>`;
       line += r.packets != null ? `, пак. ${fmtNum(r.packets)}` : ", пак. —";
       line += `, пал. ${fmtNum(r.fullPallets)}`;
       if (r.leftoverBoxes > 0) line += ` + ${fmtNum(r.leftoverBoxes)} кор.`;
@@ -1826,7 +2081,7 @@ function renderSummaryOrder() {
 // Текстовая версия сводной заявки — для вставки в чат/заявку на склад
 function buildSummaryText() {
   const s = collectSummary();
-  const lines = ["Сводная заявка на склад — все машины", ""];
+  const lines = ["Сводная заявка на склад — все листы смены", ""];
 
   if (s.rows.length === 0) {
     lines.push("Считать нечего: продукт не выбран или не заданы такты/кавитации.");
@@ -1854,9 +2109,9 @@ function buildSummaryText() {
       `Не заданы такты/кавитации: ${s.noRateMachines.join(", ")}`,
     );
 
-  lines.push("", "По машинам:");
+  lines.push("", "По листам:");
   for (const r of s.rows) {
-    let line = `М-${r.machineId}: ${r.name} — кор. ${fmtNum(r.boxes)}`;
+    let line = `М-${r.number}: ${r.name} — кор. ${fmtNum(r.boxes)}`;
     line += r.packets != null ? `, пак. ${fmtNum(r.packets)}` : "";
     line += `, пал. ${fmtNum(r.fullPallets)}`;
     if (r.leftoverBoxes > 0) line += ` + ${fmtNum(r.leftoverBoxes)} кор.`;
