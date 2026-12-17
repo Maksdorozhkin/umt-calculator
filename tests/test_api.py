@@ -406,6 +406,9 @@ class MiscRoutesTests(DbTestCase):
         self.assertIn("М-1", html)
         self.assertIn("Лист М-", html)
         self.assertIn("addSheetBtn", html)
+        # плитка «⏳ По плану» (время выпуска планового количества)
+        self.assertIn("planTimeBar", html)
+        self.assertNotIn("total-downtime-bar", html)
         # NOW = 12:00 → дневная смена → светлая тема
         self.assertIn('data-theme="light"', html)
         self.assertIn("Дневная", html)

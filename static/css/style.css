@@ -482,7 +482,7 @@ header {
     flex: 1;
 }
 
-.total-downtime-bar {
+.plan-time-bar {
     background: var(--accent-light);
     border: 1px solid var(--accent);
     border-radius: var(--radius-sm);
@@ -1380,7 +1380,7 @@ header {
     }
 
     .available-time,
-    .total-downtime-bar,
+    .plan-time-bar,
     .hourly-rate-bar {
         padding: 6px 8px;
         font-size: 0.72rem;

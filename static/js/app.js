@@ -351,20 +351,14 @@ function formatTimeShort(minutes) {
 function updateAvailableTime(machineId) {
   // Обновляем ВСЕ машины, а не только одну
   for (const i of machineIds()) {
-    const totalEl = document.getElementById(`totalDowntime${i}`);
-    if (!totalEl) continue;
-
-    const remaining = getRemainingMinutes();
-
-    // Общий простой = ВСЕ простои за смену (и прошедшие, и будущие)
-    const allDowntime = getTotalDowntimeAllForMachine(i);
-    totalEl.textContent = allDowntime > 0 ? `${allDowntime} мин` : "0 мин";
-
-    // Обновить выпуск за смену (паллеты + коробки)
+    // Выпуск за смену (паллеты + коробки)
     updateShiftOutput(i);
 
-    // Обновить производительность в час
+    // Производительность в час
     updateHourlyRate(i);
+
+    // Время выпуска по плану
+    updatePlanTime(i);
   }
 }
 
@@ -435,6 +429,36 @@ function updateHourlyRate(machineId) {
   } else {
     el.textContent = `${Math.floor(piecesPerHour)}шт.`;
   }
+}
+
+// Время выпуска планового количества: план / (такты/мин × кавитации).
+// Показывается плиткой «⏳ По плану» только когда «План, шт» заполнен.
+function updatePlanTime(machineId) {
+  const bar = document.getElementById(`planTimeBar${machineId}`);
+  const el = document.getElementById(`planTime${machineId}`);
+  if (!bar || !el) return;
+
+  const plan = getPlannedQty(machineId);
+  if (plan <= 0) {
+    bar.style.display = "none";
+    el.textContent = "--";
+    return;
+  }
+
+  const cavitations =
+    parseInt(document.getElementById(`cavitations${machineId}`)?.value) || 0;
+  const cycles =
+    parseFloat(document.getElementById(`cycles${machineId}`)?.value) || 0;
+
+  if (cavitations === 0 || cycles === 0) {
+    el.textContent = "—";
+    bar.style.display = "";
+    return;
+  }
+
+  const minutes = Math.ceil(plan / (cycles * cavitations));
+  el.textContent = formatTimeShort(minutes);
+  bar.style.display = "";
 }
 
 // Переключение вкладок (делегирование — вкладки листов добавляются динамически)
@@ -639,6 +663,7 @@ function fillProductData(machineId, product) {
   document.getElementById(`boxesPerPallet${machineId}`).value =
     product.boxes_per_pallet;
   updateHourlyRate(machineId);
+  updatePlanTime(machineId);
 }
 
 function escapeHtml(text) {
@@ -683,10 +708,12 @@ function wireMachineForm(i) {
     if (el) {
       el.addEventListener("input", () => {
         updateShiftOutput(i);
+        updatePlanTime(i);
         calculateShiftBalance(i);
       });
       el.addEventListener("change", () => {
         updateShiftOutput(i);
+        updatePlanTime(i);
         calculateShiftBalance(i);
       });
     }
@@ -1243,7 +1270,6 @@ function addSheetPanel(sheetId, number, requiredQty) {
   const typeSelect = document.getElementById(`downtimeType${sheetId}`);
   if (typeSelect) typeSelect.value = "roller_7";
   document.getElementById(`downtimeLog${sheetId}`).innerHTML = "";
-  document.getElementById(`totalDowntime${sheetId}`).textContent = "0 мин";
   const autoComplete = document.getElementById(`autocomplete${sheetId}`);
   if (autoComplete) {
     autoComplete.innerHTML = "";
@@ -1251,6 +1277,7 @@ function addSheetPanel(sheetId, number, requiredQty) {
   }
   const qtyInput = document.getElementById(`requiredQty${sheetId}`);
   if (qtyInput) qtyInput.value = requiredQty || "";
+  updatePlanTime(sheetId);
 
   // Вкладка «М-N» перед кнопкой «＋»
   const tabBtn = document.createElement("button");
@@ -1662,6 +1689,7 @@ function wirePlannedQty(i) {
     if (qty > 0) cache[String(i)] = qty;
     else delete cache[String(i)];
     localStorage.setItem(PLANNED_QTY_CACHE, JSON.stringify(cache));
+    updatePlanTime(i);
   });
 
   el.addEventListener("change", () => {
@@ -1677,6 +1705,9 @@ function wirePlannedQty(i) {
       body: JSON.stringify({ required_qty: qty > 0 ? qty : null }),
     }).catch(() => {});
   });
+
+  // Плитка «По плану» сразу актуальна (значение из серверного value или кэша)
+  updatePlanTime(i);
 }
 
 let orderMachineId = null;

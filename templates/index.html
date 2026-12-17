@@ -193,12 +193,16 @@
                                         >--</span
                                     >
                                 </div>
-                                <div class="total-downtime-bar">
-                                    <span>⏸ Общий простой:</span>
+                                <div
+                                    class="plan-time-bar"
+                                    id="planTimeBar{{ machine.id }}"
+                                    style="display: none"
+                                >
+                                    <span>⏳ По плану:</span>
                                     <span
                                         class="time-value"
-                                        id="totalDowntime{{ machine.id }}"
-                                        >0 мин</span
+                                        id="planTime{{ machine.id }}"
+                                        >--</span
                                     >
                                 </div>
                                 <div class="hourly-rate-bar">

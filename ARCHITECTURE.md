@@ -314,8 +314,8 @@ python -m unittest tests.test_production -v   # один модуль
 
 | Константа | Значение | Назначение |
 |---|---|---|
-| `CACHE_NAME` | `"umt-v3.45"` | Динамический кэш (API-ответы) |
-| `STATIC_CACHE` | `"umt-static-v3.45"` | Статические ассеты (JS, CSS, иконки, манифест, HTML) |
+| `CACHE_NAME` | `"umt-v3.46"` | Динамический кэш (API-ответы) |
+| `STATIC_CACHE` | `"umt-static-v3.46"` | Статические ассеты (JS, CSS, иконки, манифест, HTML) |
 | `NETWORK_TIMEOUT_MS` | `3000` | Сколько ждать сеть, прежде чем уйти в кэш |
 
 Версия инкрементируется при каждом изменении кода.
@@ -403,6 +403,7 @@ python -m unittest tests.test_production -v   # один модуль
 | `calculateProduction(machineId)` | **Полностью офлайн** (кнопка «📊 Посчитать»). Дублирует серверный `calculate_production()`: берёт оставшееся время (`getRemainingShiftMinutes()`), вычитает только «хвост» активного простоя (по списку из `getDowntimeListForMachine()`), считает `totalPieces = floor(time × cycles × cavitations)`, каскадно переводит в паллеты/коробки/штуки и показывает панель `#results<machineId>` (плитка «до конца смены»). |
 | `updateShiftOutput(machineId)` | Выпуск за **всю** смену (710 мин): `SHIFT_MINUTES × cycles × cavitations` → паллеты + коробки. Обновляется при изменении полей формы. |
 | `updateHourlyRate(machineId)` | Производительность в час: `cavitations × cycles × 60` → паллеты/коробки/штуки в час. |
+| `updatePlanTime(machineId)` | Плитка **«⏳ По плану»** (`#planTimeBar{id}`/`#planTime{id}`) — сколько времени займёт выпуск планового количества: `ceil(plan / (cycles × cavitations))` мин → `formatTimeShort()`. Показывается **только если «План, шт» заполнен** (иначе `display: none`); без кавитаций/тактов — «—». Обновляется из `updateAvailableTime()`, полей формы, `requiredQty` (`input`), `fillProductData()`, `addSheetPanel()`, `wirePlannedQty()` (первичная отрисовка). Заменила плитку «⏸ Общий простой» (простои видны в логе и балансе). |
 
 #### Расхождения с серверной `calculate_production()`
 
@@ -416,7 +417,7 @@ python -m unittest tests.test_production -v   # один модуль
 
 В панели каждого листа под формой — кнопка `📦 Заказ на смену` (`.order-btn`), открывающая общую модалку `#shiftOrderModal`. Считает, сколько коробок и пакетов заказать на складе (вся смена или введённая партия). Плитка «до конца смены» и кнопка «📊 Посчитать» остаются отдельно — это разные сценарии. Расчёт **полностью офлайн**: поля формы листа + карточка товара из `productCache` (`box_size`, `bag_size`, `packets_per_box`). Новый API не нужен.
 
-Рядом с полем наименования изделия в панели листа — поле **«Кол-во, шт»** (`requiredQty{id}`, `type=number inputmode=numeric`) — требуемое количество по плану. Если заполнено, блок «За смену» в модалке показывается как **«По плану — N шт»** и вся тара считается по этому количеству (такты/кавитации при этом не нужны); если пусто — прежнее поведение (вся смена). При `change` значение пишется в `umt_planned_qty_cache` (локальная страховка), в `sheets` и отправляется `PATCH /api/sheets/<id> {required_qty}` (серверный источник — `RouteSheet.required_qty`). Читается `getPlannedQty(machineId)`. Прогноз «до конца смены» поле **не** учитывает.
+В шапке панели листа (между «Лист М-N» и ✕) — поле **«План, шт»** (`requiredQty{id}`, `type=number inputmode=numeric`) — требуемое количество по плану. Если заполнено, блок «За смену» в модалке показывается как **«По плану — N шт»** и вся тара считается по этому количеству (такты/кавитации при этом не нужны); если пусто — прежнее поведение (вся смена). При `change` значение пишется в `umt_planned_qty_cache` (локальная страховка), в `sheets` и отправляется `PATCH /api/sheets/<id> {required_qty}` (серверный источник — `RouteSheet.required_qty`). Читается `getPlannedQty(machineId)`. Прогноз «до конца смены» поле **не** учитывает.
 
 | Функция | Описание |
 |---|---|
@@ -489,7 +490,7 @@ python -m unittest tests.test_production -v   # один модуль
 | `logDowntime(machineId)` | Добавление простоя: фиксированные пресеты или ручной ввод. Офлайн — запись в кэш с `is_future: true`. После добавления вызывает `calculateShiftBalance()` и `renderTimeline()`. |
 | `loadDowntimeLog()` | Двухэтапная загрузка (localStorage → сервер). Рендер через `renderDowntimeLog()`. |
 | `getDowntimeListForMachine(machineId)` | Массив объектов простоев станка из localStorage-кэша (`umt_downtime_cache`) — исходные данные для прогноза выпуска («хвост» активного простоя). |
-| `getTotalDowntimeAllForMachine()` | Сумма **всех** простыхв за смену (прошедшие + будущие) — для баланса смены и доступного времени. |
+| `getTotalDowntimeAllForMachine()` | Сумма **всех** простыхв за смену (прошедшие + будущие) — для баланса смены. |
 | `getTotalDowntimeForMachine()` | Сумма только **будущих** простыхв (`data-future="true"`). |
 
 ### Баланс смены (Shift Balance)
