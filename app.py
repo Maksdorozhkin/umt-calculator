@@ -548,6 +548,13 @@ def delete_sheet(sheet_id):
 def log_downtime():
     try:
         data = request.json
+        # Идемпотентность (как у листов): id генерирует клиент, повтор из
+        # офлайн-очереди возвращает существующую запись, а не дублирует простой.
+        dt_id = data.get("id")
+        if dt_id is not None:
+            existing = db.session.get(DowntimeLog, int(dt_id))
+            if existing:
+                return jsonify({"success": True, "id": existing.id})
         now = datetime.now()
         # Для фиксированных простоев timestamp = now - duration,
         # чтобы они сразу считались «прошедшими» (как будто только что закончились).
@@ -563,6 +570,8 @@ def log_downtime():
             note=data.get("note", ""),
             timestamp=ts,
         )
+        if dt_id is not None:
+            downtime.id = int(dt_id)
         db.session.add(downtime)
         db.session.commit()
         return jsonify({"success": True, "id": downtime.id})

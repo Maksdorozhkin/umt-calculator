@@ -239,6 +239,21 @@ class CalculateApiTests(DbTestCase):
 
 
 class DowntimeApiTests(DbTestCase):
+    def test_post_with_client_id_is_idempotent(self):
+        """Повтор POST с тем же клиентским id (офлайн-очередь) не дублирует простой."""
+        payload = {
+            "id": 1766000000123,
+            "machine_id": 1,
+            "downtime_type": "custom",
+            "duration_minutes": 10,
+            "note": "",
+        }
+        r1 = self.client.post("/api/downtime", json=payload)
+        r2 = self.client.post("/api/downtime", json=payload)
+        self.assertEqual(r1.get_json()["id"], payload["id"])
+        self.assertEqual(r2.get_json()["id"], payload["id"])
+        self.assertEqual(app_module.DowntimeLog.query.count(), 1)
+
     def test_roller_is_logged_as_already_finished(self):
         """Для roller_7 timestamp ставится в прошлое → простой сразу «завершён»."""
         r = self.client.post(
@@ -411,6 +426,8 @@ class MiscRoutesTests(DbTestCase):
         self.assertNotIn("total-downtime-bar", html)
         # поиск по справочнику во вкладке «Справочник»
         self.assertIn("referenceSearch", html)
+        # индикатор несохранённых офлайн-запросов
+        self.assertIn("syncBadge", html)
         # NOW = 12:00 → дневная смена → светлая тема
         self.assertIn('data-theme="light"', html)
         self.assertIn("Дневная", html)

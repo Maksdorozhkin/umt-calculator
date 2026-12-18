@@ -10,6 +10,11 @@ const OFFLINE_QUEUE_KEY = "umt_offline_queue";
 // Таймаут GET-запросов: «дырявая» сеть (долгий DNS, captive portal) не должна
 // вешать UI — по таймауту вызывающий код упадёт в localStorage-кэш.
 const GET_TIMEOUT_MS = 5000;
+// Таймаут WRITE-запросов: на плохой связи fetch не падает, а висит — кнопки
+// блокируются. Прерывание безопасно: все write-эндпоинты идемпотентны
+// (листы и простои — клиентский id, продукты — upsert, DELETE — 404 не страшен),
+// повтор из очереди не создаёт дублей.
+const WRITE_TIMEOUT_MS = 10000;
 
 // === localStorage кэш для офлайн-работы ===
 const CACHE_PRODUCTS_KEY = "umt_products_cache";
@@ -57,14 +62,11 @@ async function customFetch(url, options = {}) {
   const method = options.method || "GET";
   const isWrite = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
 
-  // Таймаут ставим только на GET. Для WRITE прерывать запрос опасно:
-  // сервер мог его обработать, а очередь офлайн дублирует запрос.
+  // Таймаут на оба вида: WRITE — потому что эндпоинты идемпотентны (см. выше)
   let timer = null;
-  if (!isWrite) {
-    const ctrl = new AbortController();
-    timer = setTimeout(() => ctrl.abort(), GET_TIMEOUT_MS);
-    options = { ...options, signal: ctrl.signal };
-  }
+  const ctrl = new AbortController();
+  timer = setTimeout(() => ctrl.abort(), isWrite ? WRITE_TIMEOUT_MS : GET_TIMEOUT_MS);
+  options = { ...options, signal: ctrl.signal };
 
   try {
     const response = await fetch(url, options);
@@ -84,12 +86,7 @@ async function customFetch(url, options = {}) {
       headers: options.headers || { "Content-Type": "application/json" },
       timestamp: Date.now(),
     };
-    const queue = getOfflineQueue();
-    queue.push(entry);
-    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
-
-    // Запускаем периодическую попытку синхронизации
-    ensureSyncTimer();
+    enqueueOfflineRequest(entry); // он же запускает периодические попытки синхронизации
 
     // Возвращаем «успех офлайн» чтобы UI не ломался
     console.warn("[offline] queued request:", url, entry);
@@ -110,29 +107,62 @@ function getOfflineQueue() {
   }
 }
 
+/** Поставить запрос в офлайн-очередь (FIFO) */
+function enqueueOfflineRequest(entry) {
+  const queue = getOfflineQueue();
+  queue.push(entry);
+  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  updateSyncBadge();
+  ensureSyncTimer();
+}
+
 /** Проиграть очередь FIFO — при успехе удаляем, при ошибке оставляем */
+let _replayInProgress = false;
 async function replayOfflineQueue() {
+  // Не допускать параллельных прогонов (таймер + online + клик по бейджу)
+  if (_replayInProgress) return;
   const queue = getOfflineQueue();
   if (queue.length === 0) return;
 
+  _replayInProgress = true;
   let anySuccess = false;
-  for (const entry of queue) {
-    try {
-      await fetch(entry.url, {
-        method: entry.method,
-        headers: entry.headers,
-        body: entry.body ? JSON.stringify(entry.body) : undefined,
-      });
-      // Успех — удаляем
-      const idx = queue.indexOf(entry);
-      if (idx > -1) queue.splice(idx, 1);
-      anySuccess = true;
-    } catch {
-      // Ошибка — оставляем в очереди для следующей попытки
-      break;
+  try {
+    // Индексный обход: splice(текущего) не должен пропускать следующую запись
+    let i = 0;
+    while (i < queue.length) {
+      const entry = queue[i];
+      // Таймаут: на «дырявой» сети fetch может висеть вечно и блокировать очередь.
+      // Повтор безопасен — write-эндпоинты идемпотентны.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), WRITE_TIMEOUT_MS);
+      try {
+        await fetch(entry.url, {
+          method: entry.method,
+          headers: entry.headers,
+          body: entry.body ? JSON.stringify(entry.body) : undefined,
+          signal: ctrl.signal,
+        });
+        // Успех — удаляем, на следующий элемент НЕ переходим (он сдвинулся)
+        queue.splice(i, 1);
+        anySuccess = true;
+      } catch {
+        // Ошибка — оставляем в очереди для следующей попытки
+        break;
+      } finally {
+        clearTimeout(timer);
+      }
     }
+  } finally {
+    _replayInProgress = false;
   }
+
   localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  updateSyncBadge();
+
+  // Очередь не должна «засыпать»: если что-то осталось — гарантируем
+  // периодические повторные попытки (даже на «дырявом» онлайн, где
+  // navigator.onLine всегда true, а запросы падают).
+  if (queue.length > 0) ensureSyncTimer();
 
   // После успешной синхронизации обновляем кэши с сервера
   if (anySuccess) {
@@ -167,14 +197,27 @@ let _syncTimer = null;
 function ensureSyncTimer() {
   if (_syncTimer) return;
   _syncTimer = setInterval(async () => {
-    if (navigator.onLine) {
-      await replayOfflineQueue();
-      if (getOfflineQueue().length === 0) {
-        clearInterval(_syncTimer);
-        _syncTimer = null;
-      }
+    // navigator.onLine не проверяем: на плохой сети он true, но запросы
+    // падают, а в настоящем офлайне fetch отваливается мгновенно.
+    await replayOfflineQueue();
+    if (getOfflineQueue().length === 0) {
+      clearInterval(_syncTimer);
+      _syncTimer = null;
     }
   }, 30000); // каждые 30 секунд
+}
+
+// Индикатор несинхронизированных записей в шапке
+function updateSyncBadge() {
+  const badge = document.getElementById("syncBadge");
+  if (!badge) return;
+  const n = getOfflineQueue().length;
+  if (n === 0) {
+    badge.style.display = "none";
+    return;
+  }
+  badge.style.display = "";
+  badge.textContent = `☁️ Не отправлено: ${n}`;
 }
 
 // При восстановлении сети — мгновенная попытка синхронизации
@@ -263,7 +306,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Очередь офлайн-запросов, оставшаяся с прошлой сессии
   if (getOfflineQueue().length > 0) {
-    replayOfflineQueue();
+    replayOfflineQueue(); // при непустом остатке сам зациклит повторные попытки
+  }
+  updateSyncBadge();
+  const syncBadge = document.getElementById("syncBadge");
+  if (syncBadge) {
+    syncBadge.addEventListener("click", async () => {
+      syncBadge.textContent = "☁️ Отправляю…";
+      await replayOfflineQueue();
+    });
   }
 });
 
@@ -2255,7 +2306,11 @@ async function logDowntime(machineId) {
 
   const note = document.getElementById(`downtimeNote${machineId}`).value;
 
+  // Id генерирует клиент (как у листов) — POST идемпотентен, повтор из
+  // офлайн-очереди не создаёт дубль простоя.
+  const downtimeId = Date.now() + Math.floor(Math.random() * 1000);
   const downtimeData = {
+    id: downtimeId,
     machine_id: machineId,
     downtime_type: downtimeType,
     duration_minutes: duration,
@@ -2271,36 +2326,50 @@ async function logDowntime(machineId) {
 
     const result = await response.json();
     if (result.success) {
-      showNotification("Простой добавлен", "success");
       document.getElementById(`downtimeNote${machineId}`).value = "";
-      await loadDowntimeLog(machineId);
+      if (result.offline) {
+        // Сервер не подтвердил — показываем локально сразу; очередь отправит
+        // тот же id, при синхронизации серверные данные заменят кэш.
+        addLocalDowntime(machineId, downtimeId, downtimeType, duration, note);
+        showNotification("Простой сохранён офлайн", "info");
+      } else {
+        showNotification("Простой добавлен", "success");
+        await loadDowntimeLog(machineId);
+      }
       updateAvailableTime(machineId);
       calculateShiftBalance(machineId);
     }
   } catch (error) {
-    // Офлайн-режим: добавляем в локальный кэш
+    // customFetch при write не бросает (ставит в очередь); на всякий случай
     console.warn("[offline] Простой сохранён офлайн");
-    const offlineEntry = {
-      id: Date.now(),
-      downtime_type: downtimeType,
-      duration_minutes: duration,
-      note: note,
-      timestamp: new Date().toISOString(),
-      is_future: true,
-    };
-    const cachedAll = getCachedDowntimes();
-    if (!cachedAll[String(machineId)]) {
-      cachedAll[String(machineId)] = [];
-    }
-    cachedAll[String(machineId)].push(offlineEntry);
-    setCachedDowntimes(cachedAll);
-
     document.getElementById(`downtimeNote${machineId}`).value = "";
-    renderDowntimeLog(machineId, cachedAll[String(machineId)]);
+    addLocalDowntime(machineId, downtimeId, downtimeType, duration, note);
     updateAvailableTime(machineId);
     calculateShiftBalance(machineId);
     showNotification("Простой добавлен офлайн", "info");
   }
+}
+
+/** Добавить простой в локальный кэш и перерисовать лог.
+ * Фиксированные типы «отматывают» timestamp назад — как делает сервер. */
+function addLocalDowntime(machineId, id, type, duration, note) {
+  const backdated = type === "roller_7" || type === "roller_15";
+  const entry = {
+    id,
+    downtime_type: type,
+    duration_minutes: duration,
+    note,
+    timestamp: new Date(
+      Date.now() - (backdated ? duration * 60000 : 0),
+    ).toISOString(),
+    is_future: !backdated,
+  };
+  const cachedAll = getCachedDowntimes();
+  const key = String(machineId);
+  if (!Array.isArray(cachedAll[key])) cachedAll[key] = [];
+  if (!cachedAll[key].some((d) => d.id === id)) cachedAll[key].push(entry);
+  setCachedDowntimes(cachedAll);
+  renderDowntimeLog(machineId, cachedAll[key]);
 }
 
 /** Рендер списка простоев в DOM */
@@ -2361,6 +2430,8 @@ async function loadDowntimeLog(machineId) {
   try {
     const response = await customFetch(`/api/downtime/machine/${machineId}`);
     downtimes = await response.json();
+    // SW при офлайне без кэша отдаёт {offline:true} — не массив, не пишем в кэш
+    if (!Array.isArray(downtimes)) throw new Error("offline");
     // Всегда обновляем кэш и рендер — даже при пустом ответе (сброс после смены)
     const cachedAll = getCachedDowntimes();
     cachedAll[String(machineId)] = downtimes;
@@ -2580,29 +2651,40 @@ function showNotification(message, type = "info") {
 window.deleteDowntime = async function (machineId, downtimeId) {
   if (!confirm("Удалить эту запись о простое?")) return;
 
+  // Оптимистично: убираем из локального кэша и лога сразу
+  const cachedAll = getCachedDowntimes();
+  if (cachedAll[String(machineId)]) {
+    cachedAll[String(machineId)] = cachedAll[String(machineId)].filter(
+      (d) => d.id !== downtimeId,
+    );
+    setCachedDowntimes(cachedAll);
+    renderDowntimeLog(machineId, cachedAll[String(machineId)]);
+    updateAvailableTime(machineId);
+    calculateShiftBalance(machineId);
+  }
+
   try {
     const response = await customFetch(`/api/downtime/${downtimeId}`, {
       method: "DELETE",
     });
     const result = await response.json();
-
     if (result.success) {
-      showNotification("Запись удалена", "success");
-      await loadDowntimeLog(machineId);
-      updateAvailableTime(machineId);
+      showNotification("Запись удалена", result.offline ? "info" : "success");
+    } else {
+      // 404 — на сервере этой записи нет (её POST ещё в очереди).
+      // Ставим DELETE в очередь сам: FIFO отправит его после POST,
+      // иначе после синхронизации простой «воскреснет».
+      enqueueOfflineRequest({
+        url: `/api/downtime/${downtimeId}`,
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        timestamp: Date.now(),
+      });
+      showNotification("Запись удалена офлайн", "info");
     }
   } catch (error) {
-    // Офлайн: удаляем из локального кэша
+    // customFetch при write не бросает (ставит в очередь); на всякий случай
     console.warn("[offline] Удаление простоя офлайн");
-    const cachedAll = getCachedDowntimes();
-    if (cachedAll[String(machineId)]) {
-      cachedAll[String(machineId)] = cachedAll[String(machineId)].filter(
-        (d) => d.id !== downtimeId,
-      );
-      setCachedDowntimes(cachedAll);
-      renderDowntimeLog(machineId, cachedAll[String(machineId)]);
-      updateAvailableTime(machineId);
-    }
     showNotification("Запись удалена офлайн", "info");
   }
 };
