@@ -282,6 +282,32 @@ if __name__ == "__main__":
 
 ---
 
+## Бэкап базы данных (`scripts/backup_db.py`)
+
+Только stdlib, внешних зависимостей не потребовалось. Снимок делается через
+Online Backup API sqlite3 (`sqlite3.Connection.backup`) — копия согласованная,
+даже если в этот момент gunicorn пишет в базу; останавливать сервис не нужно.
+**`cp instance/production.db` на живой базе делать нельзя** — можно получить
+половину записи.
+
+```bash
+/opt/umt-calculator/.venv/bin/python3 /opt/umt-calculator/scripts/backup_db.py
+```
+
+- Снимки: `backups/hourly/production-ГГГГ-ММ-ДД_ЧЧММ.db` (хранятся `KEEP_HOURLY = 48`, двое суток) и `backups/daily/production-ГГГГ-ММ-ДД.db` (первый запуск суток, `KEEP_DAILY = 31`).
+- Каждый снимок проверяется `PRAGMA integrity_check` и ложится в каталог только целым: пишется в `*.part`, затем атомарный `os.replace` (сорванный запуск не оставит «валидный с виду» файл).
+- Пути переопределяются окружением: `UMT_SQLITE_PATH` (файл базы, не SQLAlchemy URL) и `UMT_BACKUP_DIR`.
+- Cron (добавлять через `sudo crontab -e`, лог — `backups/backup.log`):
+
+  ```cron
+  17 * * * * /opt/umt-calculator/.venv/bin/python3 /opt/umt-calculator/scripts/backup_db.py >> /opt/umt-calculator/backups/backup.log 2>&1
+  ```
+
+- Восстановление: `systemctl stop umt-calculator` → скопировать нужный снимок в `instance/production.db` → `systemctl start umt-calculator`.
+- ⚠ Локальные данные телефона (такты/кавитации, вбитые вручную, факт баланса, непроставившаяся в офлайне очередь) живут в `localStorage` браузера и в резервную копию базы **не** попадают.
+
+---
+
 ## Тесты (`tests/`)
 
 Только стандартная библиотека (`unittest`), внешних зависимостей не потребовалось.
@@ -297,6 +323,7 @@ python -m unittest tests.test_production -v   # один модуль
 | `tests/test_shift.py` | `get_current_shift()`: границы 08:00/20:00, смещение −10 мин, переход через месяц/год |
 | `tests/test_production.py` | `calculate_production()`: хвост активного простоя, игнор завершённых/будущих/чужих простоев, каскад паллеты→коробки→штуки |
 | `tests/test_api.py` | REST API: продукты (upsert, переименование через `old_name`, нормализация размеров, 404, каскад удаления), привязка к станку, простои (timestamps, очистка старых), расчёт ленты, `/`, `/about`, `/sw.js`, `/manifest.json`, reset |
+| `tests/test_backup.py` | `scripts/backup_db.py`: снимок читается и цел, нет `.part`-остатков, ошибка при отсутствующей базе, снимок параллельно с записью, ротация (`prune`), `main()` (часовой + ежедневный) |
 
 Детали:
 - **Тестовая БД отделена от рабочей:** `tests/__init__.py` выставляет `UMT_DATABASE_URL` на файл в temp **до** импорта `app.py`; `DbTestCase.setUp()` проверяет URL engine и падает, если указан `production.db`.
