@@ -424,6 +424,10 @@ class MiscRoutesTests(DbTestCase):
         # плитка «⏳ По плану» (время выпуска планового количества)
         self.assertIn("planTimeBar", html)
         self.assertNotIn("total-downtime-bar", html)
+        # обратный расчёт «⏱ За время» (поля ч/мин в шапке + строка результата)
+        self.assertIn("calcHours", html)
+        self.assertIn("calcMinutes", html)
+        self.assertIn("calcTimeBar", html)
         # поиск по справочнику во вкладке «Справочник»
         self.assertIn("referenceSearch", html)
         # индикатор несохранённых офлайн-запросов

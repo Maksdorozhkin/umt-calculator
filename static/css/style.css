@@ -311,6 +311,16 @@ header {
     background: rgba(255, 255, 255, 0.28);
 }
 
+/* Поля обратного расчёта «ч» / «мин» —компактные, рядом с «План, шт» */
+.sheet-qty-group .calc-time-input {
+    width: 50px;
+    margin-left: 4px;
+}
+
+.sheet-qty-group .calc-time-input::placeholder {
+    font-size: 0.75rem;
+}
+
 .machine-body {
     padding: 20px;
 }
@@ -509,7 +519,8 @@ header {
     flex: 1;
 }
 
-.plan-time-bar {
+.plan-time-bar,
+.calc-time-bar {
     background: var(--accent-light);
     border: 1px solid var(--accent);
     border-radius: var(--radius-sm);
@@ -1435,9 +1446,21 @@ header {
 
     .available-time,
     .plan-time-bar,
+    .calc-time-bar,
     .hourly-rate-bar {
         padding: 6px 8px;
         font-size: 0.72rem;
+    }
+
+    /* шапка листа вместе с двумя узкими полями не должна переполняться */
+    .sheet-qty-group input {
+        width: 84px;
+        padding: 5px 6px;
+    }
+
+    .sheet-qty-group .calc-time-input {
+        width: 42px;
+        margin-left: 3px;
     }
 
     .time-info .time-value {

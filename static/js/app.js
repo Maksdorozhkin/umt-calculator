@@ -410,6 +410,9 @@ function updateAvailableTime(machineId) {
 
     // Время выпуска по плану
     updatePlanTime(i);
+
+    // Обратный расчёт «за указанное время»
+    updateTimeCalc(i);
   }
 }
 
@@ -512,6 +515,58 @@ function updatePlanTime(machineId) {
   bar.style.display = "";
 }
 
+// Обратный расчёт: «ч» + «мин» в шапке листа -> паллеты/коробки/штуки.
+// Со сменой НЕ связан: только темп станка (такты/мин x кавитации x минуты),
+// простои и остаток смены не вычитаются.
+function getCalcMinutes(machineId) {
+  const hours =
+    parseInt(document.getElementById(`calcHours${machineId}`)?.value) || 0;
+  const minutes =
+    parseInt(document.getElementById(`calcMinutes${machineId}`)?.value) || 0;
+  return Math.max(0, hours * 60 + minutes);
+}
+
+function updateTimeCalc(machineId) {
+  const bar = document.getElementById(`calcTimeBar${machineId}`);
+  const label = document.getElementById(`calcTimeLabel${machineId}`);
+  const out = document.getElementById(`calcTimeOut${machineId}`);
+  if (!bar || !label || !out) return;
+
+  const minutes = getCalcMinutes(machineId);
+  if (minutes <= 0) {
+    bar.style.display = "none";
+    out.textContent = "--";
+    return;
+  }
+
+  const cavitations =
+    parseInt(document.getElementById(`cavitations${machineId}`)?.value) || 0;
+  const cycles =
+    parseFloat(document.getElementById(`cycles${machineId}`)?.value) || 0;
+
+  label.textContent = `⏱ За ${formatTimeShort(minutes)}:`;
+  if (cavitations === 0 || cycles === 0) {
+    out.textContent = "—";
+    bar.style.display = "";
+    return;
+  }
+
+  const piecesPerBox =
+    parseInt(document.getElementById(`piecesPerBox${machineId}`)?.value) || 1;
+  const boxesPerPallet =
+    parseInt(document.getElementById(`boxesPerPallet${machineId}`)?.value) || 1;
+
+  // Тот же каскад, что в calculateProduction(): целые паллеты -> целые коробки
+  const totalPieces = Math.floor(minutes * cycles * cavitations);
+  const piecesPerPallet = piecesPerBox * boxesPerPallet;
+  const pallets = Math.floor(totalPieces / piecesPerPallet);
+  const restPieces = totalPieces % piecesPerPallet;
+  const boxes = Math.floor(restPieces / piecesPerBox);
+
+  out.textContent = `${pallets} пал · ${boxes} кор · ${totalPieces} шт`;
+  bar.style.display = "";
+}
+
 // Переключение вкладок (делегирование — вкладки листов добавляются динамически)
 function setupTabs() {
   document.addEventListener("click", function (e) {
@@ -574,6 +629,7 @@ function wireMachine(i) {
   wireMachineBalance(i);
   wireMachineAutocomplete(i);
   wirePlannedQty(i);
+  wireCalcTime(i);
 }
 
 function wireAllMachines() {
@@ -715,6 +771,7 @@ function fillProductData(machineId, product) {
     product.boxes_per_pallet;
   updateHourlyRate(machineId);
   updatePlanTime(machineId);
+  updateTimeCalc(machineId);
 }
 
 function escapeHtml(text) {
@@ -760,11 +817,13 @@ function wireMachineForm(i) {
       el.addEventListener("input", () => {
         updateShiftOutput(i);
         updatePlanTime(i);
+        updateTimeCalc(i);
         calculateShiftBalance(i);
       });
       el.addEventListener("change", () => {
         updateShiftOutput(i);
         updatePlanTime(i);
+        updateTimeCalc(i);
         calculateShiftBalance(i);
       });
     }
@@ -1352,6 +1411,12 @@ function addSheetPanel(sheetId, number, requiredQty) {
   const qtyInput = document.getElementById(`requiredQty${sheetId}`);
   if (qtyInput) qtyInput.value = requiredQty || "";
   updatePlanTime(sheetId);
+  // Обратный расчёт — клон тащит время панели-источника, обнуляем
+  const calcHours = document.getElementById(`calcHours${sheetId}`);
+  const calcMinutes = document.getElementById(`calcMinutes${sheetId}`);
+  if (calcHours) calcHours.value = "";
+  if (calcMinutes) calcMinutes.value = "";
+  updateTimeCalc(sheetId);
 
   // Вкладка «М-N» перед кнопкой «＋»
   const tabBtn = document.createElement("button");
@@ -1786,6 +1851,53 @@ function wirePlannedQty(i) {
 
   // Плитка «По плану» сразу актуальна (значение из серверного value или кэша)
   updatePlanTime(i);
+}
+
+// Время обратного расчёта живёт только в браузере (на сервер не идёт):
+// это локальная прикидка темпа, а не состояние маршрутного листа.
+const CALC_TIME_CACHE = "umt_calc_time_cache";
+
+function wireCalcTime(i) {
+  const hours = document.getElementById(`calcHours${i}`);
+  const minutes = document.getElementById(`calcMinutes${i}`);
+  if (!hours || !minutes) return;
+
+  if (!hours.value && !minutes.value) {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(CALC_TIME_CACHE)) || {};
+    } catch {
+      saved = {};
+    }
+    const savedValue = saved[String(i)];
+    if (savedValue) {
+      hours.value = savedValue.h || "";
+      minutes.value = savedValue.m || "";
+    }
+  }
+
+  const handle = () => {
+    let cache = {};
+    try {
+      cache = JSON.parse(localStorage.getItem(CALC_TIME_CACHE)) || {};
+    } catch {
+      cache = {};
+    }
+    if (getCalcMinutes(i) > 0) {
+      cache[String(i)] = {
+        h: parseInt(hours.value) || 0,
+        m: parseInt(minutes.value) || 0,
+      };
+    } else {
+      delete cache[String(i)];
+    }
+    localStorage.setItem(CALC_TIME_CACHE, JSON.stringify(cache));
+    updateTimeCalc(i);
+  };
+
+  [hours, minutes].forEach((el) => el.addEventListener("input", handle));
+
+  updateTimeCalc(i);
 }
 
 let orderMachineId = null;

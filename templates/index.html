@@ -105,6 +105,30 @@
                                 autocomplete="off"
                                 title="Требуемое количество по плану. Если заполнено — заказ на смену и сводная заявка считаются по нему; если пусто — на всю смену"
                             />
+                            <input
+                                type="number"
+                                id="calcHours{{ machine.id }}"
+                                class="calc-time-input"
+                                inputmode="numeric"
+                                min="0"
+                                max="23"
+                                step="1"
+                                placeholder="ч"
+                                autocomplete="off"
+                                title="Обратный расчёт: сколько успеем сделать за это время. Смена и простои не учитываются — только темп станка"
+                            />
+                            <input
+                                type="number"
+                                id="calcMinutes{{ machine.id }}"
+                                class="calc-time-input"
+                                inputmode="numeric"
+                                min="0"
+                                max="59"
+                                step="1"
+                                placeholder="мин"
+                                autocomplete="off"
+                                title="Обратный расчёт: сколько успеем сделать за это время. Смена и простои не учитываются — только темп станка"
+                            />
                         </div>
                         <button
                             type="button"
@@ -210,6 +234,21 @@
                                     <span
                                         class="time-value"
                                         id="planTime{{ machine.id }}"
+                                        >--</span
+                                    >
+                                </div>
+                                <div
+                                    class="calc-time-bar"
+                                    id="calcTimeBar{{ machine.id }}"
+                                    style="display: none"
+                                >
+                                    <span
+                                        id="calcTimeLabel{{ machine.id }}"
+                                        >⏱ За время:</span
+                                    >
+                                    <span
+                                        class="time-value"
+                                        id="calcTimeOut{{ machine.id }}"
                                         >--</span
                                     >
                                 </div>

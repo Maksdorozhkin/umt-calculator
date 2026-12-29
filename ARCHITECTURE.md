@@ -408,9 +408,10 @@ python -m unittest tests.test_production -v   # один модуль
 | `umt_offline_queue` | Очередь офлайн-запросов (FIFO) |
 | `umt_balance_cache` | Факт выпуска по листам в паллетах/коробках (`{"<id>": {"pallets": 3, "boxes": 12}}`) — для блока «Баланс смены» |
 | `umt_planned_qty_cache` | *(страховка)* «Кол-во, шт» по листам (`{"<id>": 100000}`) — значение живёт между перезагрузками; серверный источник — `RouteSheet.required_qty` |
+| `umt_calc_time_cache` | Поля обратного расчёта «ч»/«мин» по листам (`{"<id>": {"h": 2, "m": 35}}`) — только локально, на сервер не отправляется |
 
 Загрузка данных всегда **двухэтапная**: мгновенно из localStorage → затем попытка обновления с сервера.
-Удалённые листы не чистят свои ключи в `umt_downtime_cache` / `umt_balance_cache` / `umt_planned_qty_cache` — это безвредный мусор.
+Удалённые листы не чистят свои ключи в `umt_downtime_cache` / `umt_balance_cache` / `umt_planned_qty_cache` / `umt_calc_time_cache` — это безвредный мусор.
 
 Загрузка данных всегда **двухэтапная**: мгновенно из localStorage → затем попытка обновления с сервера.
 
@@ -432,6 +433,7 @@ python -m unittest tests.test_production -v   # один модуль
 | `updateShiftOutput(machineId)` | Выпуск за **всю** смену (710 мин): `SHIFT_MINUTES × cycles × cavitations` → паллеты + коробки. Обновляется при изменении полей формы. |
 | `updateHourlyRate(machineId)` | Производительность в час: `cavitations × cycles × 60` → паллеты/коробки/штуки в час. |
 | `updatePlanTime(machineId)` | Плитка **«⏳ По плану»** (`#planTimeBar{id}`/`#planTime{id}`) — сколько времени займёт выпуск планового количества: `ceil(plan / (cycles × cavitations))` мин → `formatTimeShort()`. Показывается **только если «План, шт» заполнен** (иначе `display: none`); без кавитаций/тактов — «—». Обновляется из `updateAvailableTime()`, полей формы, `requiredQty` (`input`), `fillProductData()`, `addSheetPanel()`, `wirePlannedQty()` (первичная отрисовка). Заменила плитку «⏸ Общий простой» (простои видны в логе и балансе). |
+| `getCalcMinutes(machineId)` / `updateTimeCalc(machineId)` | **Обратный расчёт** (строка **«⏱ За …»** — `#calcTimeBar{id}`, метка `#calcTimeLabel{id}`, значение `#calcTimeOut{id}`). Поля `calcHours{id}` + `calcMinutes{id}` в шапке листа; минуты = `ч×60 + мин`, далее `floor(minutes × cycles × cavitations)` и тот же каскад, что в `calculateProduction()` → `"N пал · M кор · X шт"`. Со сменой **не связан**: остаток смены и простои не учитываются. Строка показана только когда введено время; без тактов/кавитаций — «—». Значения живут в `umt_calc_time_cache` (локально, PATCH на сервер не идёт). Обновляется из `updateAvailableTime()`, полей формы, `fillProductData()`, `addSheetPanel()` (поля обнуляются), `wireCalcTime()` (`input`). |
 
 #### Расхождения с серверной `calculate_production()`
 
@@ -483,7 +485,7 @@ python -m unittest tests.test_production -v   # один модуль
 | `addSheetPanel(id, number, qty)` | Клонирует **последнюю** панель: переименовывает все `[id]`/`[data-machine]`/`[onclick]` со старого id на новый и обязательно **сбрасывает** форму, баланс, логи и результаты клона |
 | `addSheet()` | Локальный id = `Date.now()+rand<1000` (`< 2^53`), номер = `max+1` (локально, сервер уточняет), `POST /api/sheets {id}`; создаёт панель, делает её активной |
 | `deleteSheet(id)` | `confirm` → `DELETE /api/sheets/<id>` → убрать панель из DOM; если панелей не осталось — создаёт новый лист |
-| `wireMachine(id)` (Set `wiredMachines`) | Однократная обвязка панели: `wireMachineForm` / `wireMachineDowntime` / `wireMachineBalance` / `wireMachineAutocomplete` / `wirePlannedQty` |
+| `wireMachine(id)` (Set `wiredMachines`) | Однократная обвязка панели: `wireMachineForm` / `wireMachineDowntime` / `wireMachineBalance` / `wireMachineAutocomplete` / `wirePlannedQty` / `wireCalcTime` |
 | `setupSheets()` | Кнопка «＋» → `addSheet`; делегированный обработчик клика по `.sheet-del-btn` → `deleteSheet` |
 | `setSheetProduct(id, productId, name)` | Обновляет объект листа в `sheets` + localStorage (без запроса) |
 
