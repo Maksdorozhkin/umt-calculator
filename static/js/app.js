@@ -107,13 +107,28 @@ function getOfflineQueue() {
   }
 }
 
-/** Поставить запрос в офлайн-очередь (FIFO) */
+/** Поставить запрос в офлайн-очередь (FIFO). entry.key — заменить прежнюю
+ * запись с тем же ключом (например, повторный запуск листа до реплея). */
 function enqueueOfflineRequest(entry) {
   const queue = getOfflineQueue();
+  if (entry.key) {
+    const idx = queue.findIndex((q) => q.key === entry.key);
+    if (idx !== -1) queue.splice(idx, 1);
+  }
   queue.push(entry);
   localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
   updateSyncBadge();
   ensureSyncTimer();
+}
+
+/** Убрать из очереди запись с указанным ключом (успешная прямая отправка) */
+function removeQueuedRequest(key) {
+  const queue = getOfflineQueue();
+  const idx = queue.findIndex((q) => q.key === key);
+  if (idx === -1) return;
+  queue.splice(idx, 1);
+  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  updateSyncBadge();
 }
 
 /** Проиграть очередь FIFO — при успехе удаляем, при ошибке оставляем */
@@ -185,6 +200,8 @@ async function reloadCachesAfterSync() {
     // sheets не критичны
   }
   for (const i of machineIds()) {
+    // данные могли прийти с опозданием (реплей очереди) — подсвечиваем сразу
+    renderRunState(i);
     try {
       await loadDowntimeLog(i);
     } catch {
@@ -1108,7 +1125,9 @@ function renderRunState(machineId) {
   const stopBtn = document.querySelector(`.stop-btn[data-machine="${machineId}"]`);
   if (startBtn) startBtn.classList.remove("set");
   if (stopBtn) stopBtn.classList.remove("set");
+  const tabBtn = document.querySelector(`#tabNav [data-tab="machine${machineId}"]`);
   const sheet = findSheet(machineId);
+  if (tabBtn) tabBtn.classList.toggle("stopped", !!(sheet && sheet.stopped_at));
   if (!sheet) return;
   if (sheet.started_at) {
     startEl.textContent = `с ${fmtClockTime(new Date(sheet.started_at))}`;
@@ -1128,14 +1147,36 @@ async function setSheetRun(machineId, patch) {
     Object.assign(sheet, patch);
     localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
   }
+  // Write-through: PATCH ложится в очередь ДО отправки — закрытие приложения
+  // или таймаут записи не потеряют запуск/остановку (PATCH идемпотентен,
+  // повтор при реплее безопасен). При успехе запись убираем из очереди.
+  const field = Object.keys(patch)[0];
+  const entry = {
+    key: `sheet-${machineId}-${field}`,
+    url: `/api/sheets/${machineId}`,
+    method: "PATCH",
+    body: patch,
+    headers: { "Content-Type": "application/json" },
+    timestamp: Date.now(),
+  };
+  enqueueOfflineRequest(entry);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), WRITE_TIMEOUT_MS);
   try {
-    await customFetch(`/api/sheets/${machineId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
+    const response = await fetch(entry.url, {
+      method: entry.method,
+      headers: entry.headers,
+      body: JSON.stringify(entry.body),
+      signal: ctrl.signal,
     });
+    if (response.ok) {
+      removeQueuedRequest(entry.key);
+      void replayOfflineQueue(); // заодно продвинуть остальную очередь
+    }
   } catch {
-    // Офлайн — PATCH уйдёт в очередь (идемпотентен: поле = присланное значение)
+    // Офлайн/таймаут — запись осталась в очереди, реплей повторит
+  } finally {
+    clearTimeout(timer);
   }
   renderRunState(machineId);
   calculateShiftBalance(machineId);

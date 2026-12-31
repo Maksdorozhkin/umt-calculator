@@ -445,6 +445,8 @@ class RouteSheetApiTests(DbTestCase):
         self.assertIn("run-status-stop set", html)
         self.assertIn("с 14:30", html)
         self.assertIn("в 18:15", html)
+        # вкладка остановленного листа — красная (класс .stopped)
+        self.assertIn('class="tab-btn active stopped"', html)
 
     def test_delete_keeps_downtime_history(self):
         sheet = self.client.get("/api/sheets").get_json()[0]

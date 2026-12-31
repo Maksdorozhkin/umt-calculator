@@ -57,7 +57,7 @@
             <nav class="tab-nav" id="tabNav">
                 {% for machine in machines %}
                 <button
-                    class="tab-btn {% if loop.first %}active{% endif %}"
+                    class="tab-btn {% if loop.first %}active{% endif %}{% if machine.stopped_at %} stopped{% endif %}"
                     data-tab="machine{{ machine.id }}"
                 >
                     М-{{ machine.number }}

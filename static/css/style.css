@@ -170,6 +170,16 @@ header {
     color: #ffffff;
 }
 
+/* Остановленный лист — красная вкладка. На активном акцентном фоне
+   --danger нечитаем, там светлый оттенок. */
+.tab-btn.stopped {
+    color: var(--danger);
+}
+
+.tab-btn.active.stopped {
+    color: #ffd5da;
+}
+
 /* Кнопка сводной заявки. Класс НЕ .tab-btn — setupTabs() вешает обработчик
    на все .tab-btn, а у этой кнопки нет data-tab: получила бы — и скрыла панели. */
 .summary-btn {
