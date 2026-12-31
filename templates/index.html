@@ -262,9 +262,27 @@
                                 </div>
                             </div>
 
-                            <div class="form-actions">
+                            <!-- Ряд кнопок 1: сброс + сохранение -->
+                            <div class="sheet-actions">
+                                <button
+                                    type="button"
+                                    class="btn btn-secondary reset-btn"
+                                    data-machine="{{ machine.id }}"
+                                >
+                                    🔄 Сбросить
+                                </button>
                                 <button type="submit" class="btn btn-primary">
                                     💾 Сохранить
+                                </button>
+                            </div>
+                            <!-- Ряд кнопок 2: заказ на смену + расчёт -->
+                            <div class="sheet-actions">
+                                <button
+                                    type="button"
+                                    class="btn btn-primary order-btn"
+                                    data-machine="{{ machine.id }}"
+                                >
+                                    📦 Заказ на смену
                                 </button>
                                 <button
                                     type="button"
@@ -272,13 +290,6 @@
                                     data-machine="{{ machine.id }}"
                                 >
                                     📊 Посчитать
-                                </button>
-                                <button
-                                    type="button"
-                                    class="btn btn-secondary reset-btn"
-                                    data-machine="{{ machine.id }}"
-                                >
-                                    🔄 Сбросить
                                 </button>
                             </div>
                         </form>
@@ -316,17 +327,6 @@
                                 </div>
                                 <div class="result-label">Штуки</div>
                             </div>
-                        </div>
-
-                        <!-- Заказ на смену (коробки/пакеты) -->
-                        <div class="order-panel">
-                            <button
-                                type="button"
-                                class="btn btn-primary order-btn"
-                                data-machine="{{ machine.id }}"
-                            >
-                                📦 Заказ на смену
-                            </button>
                         </div>
 
                             <!-- Баланс смены -->

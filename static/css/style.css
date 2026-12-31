@@ -430,6 +430,22 @@ header {
     margin-top: 10px;
 }
 
+/* Ряды кнопок в панели листа: всегда по две в строке (и на телефоне тоже) */
+.sheet-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.sheet-actions + .sheet-actions {
+    margin-top: 8px;
+}
+
+.sheet-actions .btn {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
 .btn {
     flex: 1;
     padding: 8px 14px;
@@ -1219,13 +1235,7 @@ header {
 }
 
 /* ===== Заказ на смену ===== */
-.order-panel {
-    margin-top: 12px;
-}
 
-.order-panel .order-btn {
-    width: 100%;
-}
 
 .order-product {
     padding: 14px 20px 4px;
@@ -1517,6 +1527,16 @@ header {
 
     .form-actions .btn {
         width: 100%;
+    }
+
+    /* ряды кнопок листа остаются в две колонки, только компактнее */
+    .sheet-actions {
+        gap: 6px;
+    }
+
+    .sheet-actions .btn {
+        padding: 8px 6px;
+        font-size: 0.8rem;
     }
 
     .shift-indicator {

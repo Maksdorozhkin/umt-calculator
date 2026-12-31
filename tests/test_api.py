@@ -430,6 +430,9 @@ class MiscRoutesTests(DbTestCase):
         self.assertIn("calcTimeBar", html)
         # поиск по справочнику во вкладке «Справочник»
         self.assertIn("referenceSearch", html)
+        # ряды кнопок листа (Сбросить|Сохранить, Заказ на смену|Посчитать)
+        self.assertIn("sheet-actions", html)
+        self.assertNotIn("order-panel", html)
         # индикатор несохранённых офлайн-запросов
         self.assertIn("syncBadge", html)
         # NOW = 12:00 → дневная смена → светлая тема
