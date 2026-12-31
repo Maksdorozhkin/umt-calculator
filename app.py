@@ -85,6 +85,9 @@ class RouteSheet(db.Model):
     number = db.Column(db.Integer, nullable=False)
     product_id = db.Column(db.Integer, db.ForeignKey("product.id"), nullable=True)
     required_qty = db.Column(db.Integer)  # «Кол-во, шт» плана листа
+    # Запуск/остановка листа в работу (этап 1). NULL — работает всю смену.
+    started_at = db.Column(db.DateTime, nullable=True)
+    stopped_at = db.Column(db.DateTime, nullable=True)
     __table_args__ = (db.UniqueConstraint("shift_start", "number"),)
 
 
@@ -154,12 +157,36 @@ def ensure_product_columns():
                     pass
 
 
+def ensure_sheet_columns():
+    """Добавляет колонки started_at/stopped_at к таблице route_sheet (SQLite).
+
+    db.create_all() не меняет существующие таблицы, поэтому старые БД
+    обновляются через ALTER TABLE.
+    """
+    desired = {
+        "started_at": "DATETIME",
+        "stopped_at": "DATETIME",
+    }
+    with db.engine.begin() as conn:
+        rows = conn.exec_driver_sql("PRAGMA table_info(route_sheet)").fetchall()
+        existing = {row[1] for row in rows}
+        for column, sql_type in desired.items():
+            if column not in existing:
+                try:
+                    conn.exec_driver_sql(
+                        f"ALTER TABLE route_sheet ADD COLUMN {column} {sql_type}"
+                    )
+                except OperationalError:
+                    pass
+
+
 # Таблицы и миграция схемы выполняются при импорте модуля: так они гарантированно
 # работают при любом способе запуска (python app.py, gunicorn, systemd),
 # а не только в блоке __main__.
 with app.app_context():
     db.create_all()
     ensure_product_columns()
+    ensure_sheet_columns()
 
 
 def get_current_shift():
@@ -209,6 +236,8 @@ def sheet_to_dict(sheet):
         "product_id": sheet.product_id,
         "product_name": product.name if product else None,
         "required_qty": sheet.required_qty,
+        "started_at": sheet.started_at.isoformat() if sheet.started_at else None,
+        "stopped_at": sheet.stopped_at.isoformat() if sheet.stopped_at else None,
     }
 
 
@@ -346,6 +375,8 @@ def index():
                 "id": sheet.id,
                 "number": sheet.number,
                 "required_qty": sheet.required_qty,
+                "started_at": sheet.started_at,
+                "stopped_at": sheet.stopped_at,
                 "current_product": current_product,
             }
         )
@@ -522,6 +553,16 @@ def update_sheet(sheet_id):
         if "required_qty" in data:
             value = data["required_qty"]
             sheet.required_qty = int(value) if value not in (None, "") else None
+        for field in ("started_at", "stopped_at"):
+            if field in data:
+                value = data[field]
+                if value in (None, ""):
+                    setattr(sheet, field, None)
+                else:
+                    try:
+                        setattr(sheet, field, datetime.fromisoformat(value))
+                    except (ValueError, TypeError):
+                        return jsonify({"success": False, "error": f"Некорректное {field}"}), 400
         db.session.commit()
         return jsonify(sheet_to_dict(sheet))
     except Exception as e:

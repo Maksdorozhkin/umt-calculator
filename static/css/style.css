@@ -446,6 +446,65 @@ header {
     min-width: 0;
 }
 
+/* Запуск/остановка листа в работу */
+.sheet-run-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.sheet-run-row .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 8px 10px;
+}
+
+.run-time-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.run-time-input {
+    width: 48px;
+    padding: 8px 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.run-time-input::placeholder {
+    font-size: 0.72rem;
+}
+
+.run-time-sep {
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.run-status {
+    flex: 0 1 auto;
+    min-width: 4em;
+    text-align: right;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.run-status-start.set {
+    color: var(--success);
+    font-weight: 600;
+}
+
+.run-status-stop.set {
+    color: var(--danger);
+    font-weight: 600;
+}
+
 .btn {
     flex: 1;
     padding: 8px 14px;
@@ -491,6 +550,29 @@ header {
 
 .btn-secondary:hover {
     background: var(--border);
+}
+
+/* Запуск/стоп листа: нейтральные, «set» = состояние задано */
+.start-btn.set {
+    background: var(--success);
+    color: #ffffff;
+    border-color: var(--success);
+}
+
+.start-btn.set:hover {
+    background: var(--success-hover);
+    border-color: var(--success-hover);
+}
+
+.stop-btn.set {
+    background: var(--danger);
+    color: #ffffff;
+    border-color: var(--danger);
+}
+
+.stop-btn.set:hover {
+    background: var(--danger-hover);
+    border-color: var(--danger-hover);
 }
 
 .btn-warning {
@@ -1539,6 +1621,21 @@ header {
         font-size: 0.8rem;
     }
 
+    .sheet-run-row .btn {
+        padding: 8px 6px;
+        font-size: 0.8rem;
+    }
+
+    .run-time-input {
+        width: 42px;
+        padding: 7px 4px;
+    }
+
+    .run-status {
+        min-width: 3.5em;
+        font-size: 0.75rem;
+    }
+
     .shift-indicator {
         font-size: 0.78rem;
         padding: 5px 10px;
@@ -1848,6 +1945,13 @@ header {
     font-size: 0.8rem;
     max-width: 400px;
     word-break: break-word;
+}
+
+/* Строки запуска/остановки листа — не простои, справочная информация */
+.report-table .report-run-row td {
+    background: var(--accent-light);
+    color: var(--accent);
+    font-weight: 600;
 }
 
 /* Report empty state */

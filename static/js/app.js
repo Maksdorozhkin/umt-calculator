@@ -630,6 +630,7 @@ function wireMachine(i) {
   wireMachineAutocomplete(i);
   wirePlannedQty(i);
   wireCalcTime(i);
+  wireSheetRun(i);
 }
 
 function wireAllMachines() {
@@ -919,8 +920,8 @@ function calculateShiftBalance(machineId) {
 
   if (!palletsInput || !boxesInput || !elapsedEl) return;
 
-  // Прошло времени с начала смены (минуты)
-  const elapsedMinutes = getElapsedShiftMinutes();
+  // Время работы листа с учётом запуска/остановки (без них — с начала смены)
+  const elapsedMinutes = getSheetWorkMinutes(machineId);
   const elapsedH = Math.floor(elapsedMinutes / 60);
   const elapsedM = Math.round(elapsedMinutes % 60);
   elapsedEl.textContent = `${elapsedH}ч ${elapsedM}мин`;
@@ -1000,7 +1001,8 @@ function calculateShiftBalance(machineId) {
 }
 
 // Прошло времени с начала смены (минуты)
-function getElapsedShiftMinutes() {
+// Начало текущей смены (08:00/20:00) — локальный аналог get_shift_start().
+function getShiftStartDate() {
   const now = new Date();
   const hour = now.getHours();
   let shiftStart;
@@ -1019,8 +1021,182 @@ function getElapsedShiftMinutes() {
     shiftStart.setDate(shiftStart.getDate() - 1);
     shiftStart.setHours(20, 0, 0, 0);
   }
+  return shiftStart;
+}
 
-  return Math.max(0, (now.getTime() - shiftStart.getTime()) / 60000);
+function getElapsedShiftMinutes() {
+  return Math.max(0, (Date.now() - getShiftStartDate().getTime()) / 60000);
+}
+
+// ==================== ЗАПУСК/ОСТАНОВКА ЛИСТА (этап 1) ====================
+// started_at/stopped_at живут на сервере в RouteSheet (общие для всех
+// телефонов), NULL — лист работает всю смену как раньше.
+
+function findSheet(machineId) {
+  return sheets.find((s) => String(s.id) === String(machineId));
+}
+
+function fmtClockTime(date) {
+  return date.toLocaleTimeString("ru-RU", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+// ISO без смещения («2026-12-31T14:30») — сервер хранит naive datetime.
+function isoLocal(date) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}T${p(date.getHours())}:${p(date.getMinutes())}`;
+}
+
+// Введённые ч/мин без AM/PM приводятся к текущей смене:
+// дневная (08–20): 2:30 → 14:30; ночная (20–08): 2:30 → 02:30.
+// null — поля пустые (кнопка = «сейчас»), NaN — некорректный ввод.
+function runTimeFromInputs(hoursEl, minutesEl) {
+  const hasH = hoursEl.value.trim() !== "";
+  const hasM = minutesEl.value.trim() !== "";
+  if (!hasH && !hasM) return null;
+  const h = parseInt(hoursEl.value) || 0;
+  const m = parseInt(minutesEl.value) || 0;
+  if (h < 0 || h > 23 || m < 0 || m > 59) return NaN;
+  const shiftStart = getShiftStartDate();
+  let off =
+    h * 60 + m - (shiftStart.getHours() * 60 + shiftStart.getMinutes());
+  while (off < 0) off += 720; // длина смены — 12 ч
+  return new Date(shiftStart.getTime() + off * 60000);
+}
+
+// Минуты работы листа: от max(начало смены, запуск) до min(сейчас, остановка)
+function getSheetWorkMinutes(machineId) {
+  const sheet = findSheet(machineId);
+  let from = getShiftStartDate();
+  let to = new Date();
+  if (sheet && sheet.started_at) {
+    const st = new Date(sheet.started_at);
+    if (st > from) from = st;
+  }
+  if (sheet && sheet.stopped_at) {
+    const sp = new Date(sheet.stopped_at);
+    if (sp < to) to = sp;
+  }
+  return Math.max(0, (to.getTime() - from.getTime()) / 60000);
+}
+
+// Строки запуска/остановки в отчёте простоев (в сумму не входят)
+function buildRunReportRows(machineId) {
+  const sheet = findSheet(machineId);
+  if (!sheet) return "";
+  let rows = "";
+  if (sheet.started_at) {
+    rows += `<tr class="report-run-row"><td>${fmtClockTime(new Date(sheet.started_at))}</td><td>▶ Запуск листа в работу</td><td class="duration-cell">—</td><td class="note-cell"></td></tr>`;
+  }
+  if (sheet.stopped_at) {
+    rows += `<tr class="report-run-row"><td>${fmtClockTime(new Date(sheet.stopped_at))}</td><td>⏹ Остановка листа</td><td class="duration-cell">—</td><td class="note-cell"></td></tr>`;
+  }
+  return rows;
+}
+
+function renderRunState(machineId) {
+  const startEl = document.getElementById(`startStatus${machineId}`);
+  const stopEl = document.getElementById(`stopStatus${machineId}`);
+  if (!startEl || !stopEl) return;
+  startEl.textContent = "";
+  stopEl.textContent = "";
+  startEl.classList.remove("set");
+  stopEl.classList.remove("set");
+  const startBtn = document.querySelector(`.start-btn[data-machine="${machineId}"]`);
+  const stopBtn = document.querySelector(`.stop-btn[data-machine="${machineId}"]`);
+  if (startBtn) startBtn.classList.remove("set");
+  if (stopBtn) stopBtn.classList.remove("set");
+  const sheet = findSheet(machineId);
+  if (!sheet) return;
+  if (sheet.started_at) {
+    startEl.textContent = `с ${fmtClockTime(new Date(sheet.started_at))}`;
+    startEl.classList.add("set");
+    if (startBtn) startBtn.classList.add("set");
+  }
+  if (sheet.stopped_at) {
+    stopEl.textContent = `в ${fmtClockTime(new Date(sheet.stopped_at))}`;
+    stopEl.classList.add("set");
+    if (stopBtn) stopBtn.classList.add("set");
+  }
+}
+
+async function setSheetRun(machineId, patch) {
+  const sheet = findSheet(machineId);
+  if (sheet) {
+    Object.assign(sheet, patch);
+    localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(sheets));
+  }
+  try {
+    await customFetch(`/api/sheets/${machineId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  } catch {
+    // Офлайн — PATCH уйдёт в очередь (идемпотентен: поле = присланное значение)
+  }
+  renderRunState(machineId);
+  calculateShiftBalance(machineId);
+}
+
+async function applyRun(machineId, kind) {
+  const hoursEl = document.getElementById(`${kind}Hours${machineId}`);
+  const minutesEl = document.getElementById(`${kind}Minutes${machineId}`);
+  if (!hoursEl || !minutesEl) return;
+
+  let when = runTimeFromInputs(hoursEl, minutesEl);
+  if (Number.isNaN(when)) {
+    showNotification("Укажите корректное время: часы 0–23, минуты 0–59", "error");
+    return;
+  }
+  if (when === null) when = new Date(); // поля пустые — «сейчас»
+
+  const sheet = findSheet(machineId);
+  if (kind === "start") {
+    if (sheet && sheet.stopped_at && when >= new Date(sheet.stopped_at)) {
+      showNotification("Время запуска позже времени остановки", "error");
+      return;
+    }
+    await setSheetRun(machineId, { started_at: isoLocal(when) });
+    showNotification(`М-${sheetNumber(machineId)}: запуск в ${fmtClockTime(when)}`, "success");
+  } else {
+    if (sheet && sheet.started_at && when <= new Date(sheet.started_at)) {
+      showNotification("Время остановки раньше времени запуска", "error");
+      return;
+    }
+    await setSheetRun(machineId, { stopped_at: isoLocal(when) });
+    showNotification(`М-${sheetNumber(machineId)}: остановка в ${fmtClockTime(when)}`, "success");
+  }
+}
+
+function wireSheetRun(i) {
+  const startBtn = document.querySelector(`.start-btn[data-machine="${i}"]`);
+  const stopBtn = document.querySelector(`.stop-btn[data-machine="${i}"]`);
+  if (!startBtn || !stopBtn) return;
+
+  const startH = document.getElementById(`startHours${i}`);
+  const startM = document.getElementById(`startMinutes${i}`);
+  const stopH = document.getElementById(`stopHours${i}`);
+  const stopM = document.getElementById(`stopMinutes${i}`);
+
+  // После перезагрузки показываем уже заданное время в полях
+  const sheet = findSheet(i);
+  if (sheet && sheet.started_at && startH && !startH.value && !startM.value) {
+    const d = new Date(sheet.started_at);
+    startH.value = d.getHours();
+    startM.value = d.getMinutes();
+  }
+  if (sheet && sheet.stopped_at && stopH && !stopH.value && !stopM.value) {
+    const d = new Date(sheet.stopped_at);
+    stopH.value = d.getHours();
+    stopM.value = d.getMinutes();
+  }
+
+  startBtn.addEventListener("click", () => applyRun(i, "start"));
+  stopBtn.addEventListener("click", () => applyRun(i, "stop"));
+  renderRunState(i);
 }
 
 
@@ -1310,6 +1486,17 @@ async function loadSheets() {
     const response = await customFetch("/api/sheets");
     const fresh = await response.json();
     if (Array.isArray(fresh) && fresh.length > 0) {
+      // При «дырявом» интернете SW может отдать устаревший кэш ответа
+      // /api/sheets (без запуска/остановки) — не теряем их из локального
+      // состояния (эти поля нигде не сбрасываются в null, так что merge безопасен).
+      const known = new Map(sheets.map((s) => [String(s.id), s]));
+      fresh.forEach((s) => {
+        const old = known.get(String(s.id));
+        if (!old) return;
+        for (const f of ["started_at", "stopped_at"]) {
+          if (!s[f] && old[f]) s[f] = old[f];
+        }
+      });
       sheets = fresh;
       localStorage.setItem(CACHE_SHEETS_KEY, JSON.stringify(fresh));
     }
@@ -1417,6 +1604,19 @@ function addSheetPanel(sheetId, number, requiredQty) {
   if (calcHours) calcHours.value = "";
   if (calcMinutes) calcMinutes.value = "";
   updateTimeCalc(sheetId);
+  // Запуск/остановка — состояние листа, клон тащит значения источника
+  ["startHours", "startMinutes", "stopHours", "stopMinutes"].forEach((p) => {
+    const el = document.getElementById(`${p}${sheetId}`);
+    if (el) el.value = "";
+  });
+  ["startStatus", "stopStatus"].forEach((p) => {
+    const el = document.getElementById(`${p}${sheetId}`);
+    if (el) {
+      el.textContent = "";
+      el.classList.remove("set");
+    }
+  });
+  clone.querySelectorAll(".start-btn, .stop-btn").forEach((b) => b.classList.remove("set"));
 
   // Вкладка «М-N» перед кнопкой «＋»
   const tabBtn = document.createElement("button");
@@ -3144,8 +3344,16 @@ async function loadReportData(machineId) {
   try {
     const response = await customFetch(`/api/downtime/machine/${machineId}`);
     const downtimes = await response.json();
+    const runRows = buildRunReportRows(machineId);
 
     if (!downtimes || downtimes.length === 0) {
+      if (runRows) {
+        // Простоёв нет, но лист запускали/останавливали — показываем это
+        tableBody.innerHTML = runRows;
+        reportEmpty.style.display = "none";
+        reportSummary.textContent = "Всего: 0 мин";
+        return;
+      }
       tableBody.innerHTML = "";
       reportEmpty.style.display = "block";
       reportSummary.textContent = "Всего: 0 мин";
@@ -3171,8 +3379,10 @@ async function loadReportData(machineId) {
       custom: "Произвольный",
     };
 
-    tableBody.innerHTML = downtimes
-      .map((d) => {
+    tableBody.innerHTML =
+      runRows +
+      downtimes
+        .map((d) => {
         const time = new Date(d.timestamp).toLocaleTimeString("ru-RU", {
           hour: "2-digit",
           minute: "2-digit",
@@ -3205,7 +3415,14 @@ window.copyDowntimeReport = async function (machineId) {
     const response = await customFetch(`/api/downtime/machine/${machineId}`);
     const downtimes = await response.json();
 
-    if (!downtimes || downtimes.length === 0) {
+    const sheet = findSheet(machineId);
+    const runLines = [];
+    if (sheet && sheet.started_at)
+      runLines.push(`Запуск в работу: ${fmtClockTime(new Date(sheet.started_at))}`);
+    if (sheet && sheet.stopped_at)
+      runLines.push(`Остановка: ${fmtClockTime(new Date(sheet.stopped_at))}`);
+
+    if ((!downtimes || downtimes.length === 0) && runLines.length === 0) {
       showNotification("Нет записей для копирования", "info");
       return;
     }
@@ -3225,16 +3442,17 @@ window.copyDowntimeReport = async function (machineId) {
     let lines = [];
     lines.push(`Отчет простоев — М-${sheetNumber(machineId)}`);
     lines.push(`Дата: ${dateStr}`);
-    lines.push(`Всего записей: ${downtimes.length}`);
+    lines.push(...runLines);
+    lines.push(`Всего записей: ${(downtimes || []).length}`);
 
-    const totalMinutes = downtimes.reduce(
+    const totalMinutes = (downtimes || []).reduce(
       (sum, d) => sum + d.duration_minutes,
       0,
     );
     lines.push(`Общий простои: ${totalMinutes} мин`);
     lines.push("");
 
-    downtimes.forEach((d) => {
+    (downtimes || []).forEach((d) => {
       const time = new Date(d.timestamp).toLocaleTimeString("ru-RU", {
         hour: "2-digit",
         minute: "2-digit",

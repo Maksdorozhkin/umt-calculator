@@ -401,6 +401,51 @@ class RouteSheetApiTests(DbTestCase):
         ).get_json()
         self.assertIsNone(body["required_qty"])
 
+    def test_patch_run_times(self):
+        sheet = self.client.get("/api/sheets").get_json()[0]
+        body = self.client.patch(
+            f"/api/sheets/{sheet['id']}",
+            json={"started_at": "2025-06-15T14:30"},
+        ).get_json()
+        self.assertEqual(body["started_at"], "2025-06-15T14:30:00")
+        self.assertIsNone(body["stopped_at"])
+        body = self.client.patch(
+            f"/api/sheets/{sheet['id']}",
+            json={"stopped_at": "2025-06-15T18:15"},
+        ).get_json()
+        self.assertEqual(body["started_at"], "2025-06-15T14:30:00")
+        self.assertEqual(body["stopped_at"], "2025-06-15T18:15:00")
+        # запуск/остановку можно сбросить — лист снова работает всю смену
+        body = self.client.patch(
+            f"/api/sheets/{sheet['id']}",
+            json={"started_at": None, "stopped_at": ""},
+        ).get_json()
+        self.assertIsNone(body["started_at"])
+        self.assertIsNone(body["stopped_at"])
+
+    def test_patch_run_time_invalid_400(self):
+        sheet = self.client.get("/api/sheets").get_json()[0]
+        r = self.client.patch(
+            f"/api/sheets/{sheet['id']}", json={"started_at": "не время"}
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_index_renders_run_state_highlighted(self):
+        """Подсветка запуска/стопа — сразу в серверном HTML, чтобы после
+        перезагрузки не зависеть от ответа /api/sheets (SW-кэш, слабый сеть)."""
+        sheet = self.client.get("/api/sheets").get_json()[0]
+        self.client.patch(
+            f"/api/sheets/{sheet['id']}",
+            json={"started_at": "2025-06-15T14:30", "stopped_at": "2025-06-15T18:15"},
+        )
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("start-btn set", html)
+        self.assertIn("stop-btn set", html)
+        self.assertIn("run-status-start set", html)
+        self.assertIn("run-status-stop set", html)
+        self.assertIn("с 14:30", html)
+        self.assertIn("в 18:15", html)
+
     def test_delete_keeps_downtime_history(self):
         sheet = self.client.get("/api/sheets").get_json()[0]
         self.add_downtime(sheet["id"], datetime(2025, 6, 15, 10, 0), 10)
@@ -433,6 +478,11 @@ class MiscRoutesTests(DbTestCase):
         # ряды кнопок листа (Сбросить|Сохранить, Заказ на смену|Посчитать)
         self.assertIn("sheet-actions", html)
         self.assertNotIn("order-panel", html)
+        # запуск/остановка листа в работу (поля ч/мин + кнопки)
+        self.assertIn("startHours", html)
+        self.assertIn("stopHours", html)
+        self.assertIn("start-btn", html)
+        self.assertIn("stop-btn", html)
         # индикатор несохранённых офлайн-запросов
         self.assertIn("syncBadge", html)
         # NOW = 12:00 → дневная смена → светлая тема

@@ -292,6 +292,90 @@
                                     📊 Посчитать
                                 </button>
                             </div>
+                            <!-- Запуск листа в работу: время без AM/PM, внутри текущей смены -->
+                            <div class="sheet-run-row">
+                                <button
+                                    type="button"
+                                    class="btn btn-secondary start-btn{% if machine.started_at %} set{% endif %}"
+                                    data-machine="{{ machine.id }}"
+                                >
+                                    ▶ Запуск
+                                </button>
+                                <div class="run-time-group">
+                                    <input
+                                        type="number"
+                                        id="startHours{{ machine.id }}"
+                                        class="run-time-input"
+                                        value="{% if machine.started_at %}{{ machine.started_at.hour }}{% endif %}"
+                                        inputmode="numeric"
+                                        min="0"
+                                        max="23"
+                                        step="1"
+                                        placeholder="ч"
+                                        autocomplete="off"
+                                        title="Время запуска, 24-часовой формат: дневная смена — 2:30 это 14:30, ночная — 2:30 это 02:30. Пустые поля — запустить сейчас"
+                                    />
+                                    <span class="run-time-sep">:</span>
+                                    <input
+                                        type="number"
+                                        id="startMinutes{{ machine.id }}"
+                                        class="run-time-input"
+                                        value="{% if machine.started_at %}{{ machine.started_at.minute }}{% endif %}"
+                                        inputmode="numeric"
+                                        min="0"
+                                        max="59"
+                                        step="1"
+                                        placeholder="мин"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                                <span
+                                    class="run-status run-status-start{% if machine.started_at %} set{% endif %}"
+                                    id="startStatus{{ machine.id }}"
+                                >{% if machine.started_at %}с {{ machine.started_at.strftime('%H:%M') }}{% endif %}</span>
+                            </div>
+                            <!-- Остановка листа -->
+                            <div class="sheet-run-row">
+                                <button
+                                    type="button"
+                                    class="btn btn-secondary stop-btn{% if machine.stopped_at %} set{% endif %}"
+                                    data-machine="{{ machine.id }}"
+                                >
+                                    ⏹ Стоп
+                                </button>
+                                <div class="run-time-group">
+                                    <input
+                                        type="number"
+                                        id="stopHours{{ machine.id }}"
+                                        class="run-time-input"
+                                        value="{% if machine.stopped_at %}{{ machine.stopped_at.hour }}{% endif %}"
+                                        inputmode="numeric"
+                                        min="0"
+                                        max="23"
+                                        step="1"
+                                        placeholder="ч"
+                                        autocomplete="off"
+                                        title="Время остановки, 24-часовой формат: дневная смена — 2:30 это 14:30, ночная — 2:30 это 02:30. Пустые поля — остановить сейчас"
+                                    />
+                                    <span class="run-time-sep">:</span>
+                                    <input
+                                        type="number"
+                                        id="stopMinutes{{ machine.id }}"
+                                        class="run-time-input"
+                                        value="{% if machine.stopped_at %}{{ machine.stopped_at.minute }}{% endif %}"
+                                        inputmode="numeric"
+                                        min="0"
+                                        max="59"
+                                        step="1"
+                                        placeholder="мин"
+                                        autocomplete="off"
+                                    />
+                                </div>
+                                <span
+                                    class="run-status run-status-stop{% if machine.stopped_at %} set{% endif %}"
+                                    id="stopStatus{{ machine.id }}"
+                                >{% if machine.stopped_at %}в {{ machine.stopped_at.strftime('%H:%M') }}{% endif %}</span>
+                            </div>
                         </form>
 
                         <!-- Результаты расчетов (до конца смены) -->
