@@ -1,6 +1,6 @@
 // Инкрементируйте версию при КАЖДОМ изменении кода (v1 -> v2 -> v3)
-const CACHE_NAME = "umt-v3.60";
-const STATIC_CACHE = "umt-static-v3.60";
+const CACHE_NAME = "umt-v3.61";
+const STATIC_CACHE = "umt-static-v3.61";
 // Версия для баннера обновления на странице (единое место — из имени кэша)
 const VERSION = CACHE_NAME.replace("umt-", "");
 

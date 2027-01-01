@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+  <rect x="4" y="4" width="504" height="504" rx="108" fill="none" stroke="#E5E7EB" stroke-width="8"/>
+  
+  <!-- Фирменная галочка / лента ЮМТ -->
+  <path d="M 104 128 L 166 128 L 218 214 C 232 236 248 244 268 244 L 222 244 C 186 244 166 230 148 200 Z" fill="#9A9B9D"/>
+  <path d="M 408 128 L 346 128 L 294 214 C 280 236 264 244 244 244 L 290 244 C 326 244 346 230 364 200 Z" fill="#9ACA3C"/>
+
+  <!-- Текст ЮМТ в стиле логотипа -->
+  <g fill="#9A9B9D">
+    <!-- Ю: вертикальная стойка без перемычки и компактное О -->
+    <rect x="94" y="286" width="20" height="100" rx="2"/>
+    <rect x="135" y="296" width="44" height="80" rx="8" fill="none" stroke="#9A9B9D" stroke-width="20"/>
+    
+    <!-- М -->
+    <path d="M 210 386 L 210 286 L 234 286 L 262 336 L 290 286 L 314 286 L 314 386 L 292 386 L 292 320 L 262 370 L 232 320 L 232 386 Z"/>
+    
+    <!-- Т -->
+    <rect x="334" y="286" width="84" height="20" rx="2"/>
+    <rect x="365" y="286" width="22" height="100" rx="2"/>
+  </g>
+</svg>
