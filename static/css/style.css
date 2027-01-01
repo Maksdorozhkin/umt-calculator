@@ -1901,6 +1901,26 @@ header {
     font-size: 0.9rem;
 }
 
+/* Сводка листа над таблицей отчета (справочно) */
+.report-run-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    background: var(--accent-light);
+    border-radius: var(--radius-sm);
+    font-size: 0.85rem;
+}
+
+.report-run-line span {
+    color: var(--text-muted);
+}
+
+.report-run-line b {
+    color: var(--text-primary);
+}
+
 /* Report Table */
 .report-table-wrapper {
     overflow-x: auto;

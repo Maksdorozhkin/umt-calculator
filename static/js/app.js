@@ -1093,7 +1093,11 @@ function runTimeFromInputs(hoursEl, minutesEl) {
 }
 
 // Минуты работы листа: от max(начало смены, запуск) до min(сейчас, остановка)
-function getSheetWorkMinutes(machineId) {
+/**
+ * Окно работы листа: max(начало смены, запуск) → min(сейчас, остановка).
+ * Нет запуска — начало смены; нет остановки — «сейчас».
+ */
+function getRunWindow(machineId) {
   const sheet = findSheet(machineId);
   let from = getShiftStartDate();
   let to = new Date();
@@ -1105,21 +1109,13 @@ function getSheetWorkMinutes(machineId) {
     const sp = new Date(sheet.stopped_at);
     if (sp < to) to = sp;
   }
-  return Math.max(0, (to.getTime() - from.getTime()) / 60000);
+  if (to < from) to = from;
+  return { from, to };
 }
 
-// Строки запуска/остановки в отчёте простоев (в сумму не входят)
-function buildRunReportRows(machineId) {
-  const sheet = findSheet(machineId);
-  if (!sheet) return "";
-  let rows = "";
-  if (sheet.started_at) {
-    rows += `<tr class="report-run-row"><td>${fmtClockTime(new Date(sheet.started_at))}</td><td>▶ Запуск листа в работу</td><td class="duration-cell">—</td><td class="note-cell"></td></tr>`;
-  }
-  if (sheet.stopped_at) {
-    rows += `<tr class="report-run-row"><td>${fmtClockTime(new Date(sheet.stopped_at))}</td><td>⏹ Остановка листа</td><td class="duration-cell">—</td><td class="note-cell"></td></tr>`;
-  }
-  return rows;
+function getSheetWorkMinutes(machineId) {
+  const { from, to } = getRunWindow(machineId);
+  return Math.max(0, (to.getTime() - from.getTime()) / 60000);
 }
 
 function renderRunState(machineId) {
@@ -3383,6 +3379,128 @@ async function openReportTab(machineId) {
   await loadReportData(machineId);
 }
 
+const DOWNTIME_TYPE_NAMES = {
+  roller_7: "Замена ролика (7 мин)",
+  roller_15: "Замена ролика (15 мин)",
+  scrap_tape: "Брак ленты / дробилка",
+  breakdown: "Поломка",
+  setup: "Настройка / дробилка",
+  custom: "Произвольный",
+};
+
+/**
+ * Единая хронология листа: строки запуска/остановки + простои,
+ * отсортированные по времени.
+ */
+function buildReportEntries(machineId, downtimes) {
+  const sheet = findSheet(machineId);
+  const items = [];
+  if (sheet && sheet.started_at)
+    items.push({
+      t: new Date(sheet.started_at).getTime(),
+      label: "▶ Запуск листа в работу",
+      duration: null,
+      note: "",
+      run: true,
+    });
+  if (sheet && sheet.stopped_at)
+    items.push({
+      t: new Date(sheet.stopped_at).getTime(),
+      label: "⏹ Остановка листа",
+      duration: null,
+      note: "",
+      run: true,
+    });
+  for (const d of downtimes || []) {
+    items.push({
+      t: new Date(d.timestamp).getTime(),
+      label: DOWNTIME_TYPE_NAMES[d.downtime_type] || d.downtime_type,
+      duration: d.duration_minutes,
+      note: d.note || "",
+      run: false,
+    });
+  }
+  items.sort((a, b) => a.t - b.t);
+  return items;
+}
+
+function reportRowsHtml(items) {
+  return items
+    .map(
+      (it) => `
+                    <tr${it.run ? ' class="report-run-row"' : ""}>
+                        <td>${fmtClockTime(new Date(it.t))}</td>
+                        <td>${escapeHtml(it.label)}</td>
+                        <td class="duration-cell">${it.duration === null ? "—" : it.duration + " мин"}</td>
+                        <td class="note-cell">${escapeHtml(it.note)}</td>
+                    </tr>`,
+    )
+    .join("");
+}
+
+function reportRowsText(items) {
+  const lines = [];
+  for (const it of items) {
+    let line = `${fmtClockTime(new Date(it.t))}  ${it.label}`;
+    if (it.duration !== null) line += ` (${it.duration} мин)`;
+    lines.push(line);
+    if (it.note) lines.push(`   Примечание: ${it.note}`);
+  }
+  return lines;
+}
+
+/**
+ * Сводка для отчёта: период работы, эффективное время (простои в окне
+ * вычитаются), предполагаемый выпуск по темпу из панели листа.
+ * Выпуск — только для справки, никуда не сохраняется.
+ */
+function buildRunSummary(machineId, downtimes) {
+  const { from, to } = getRunWindow(machineId);
+  const periodMin = Math.max(
+    0,
+    Math.round((to.getTime() - from.getTime()) / 60000),
+  );
+  let dtInWindow = 0;
+  for (const d of downtimes || []) {
+    const ds = new Date(d.timestamp).getTime();
+    const s = Math.max(ds, from.getTime());
+    const e = Math.min(ds + d.duration_minutes * 60000, to.getTime());
+    if (e > s) dtInWindow += (e - s) / 60000;
+  }
+  dtInWindow = Math.round(dtInWindow);
+  const workMin = Math.max(0, periodMin - dtInWindow);
+
+  let outputText = "— (не задан темп)";
+  const cavitations =
+    parseInt(document.getElementById(`cavitations${machineId}`)?.value) || 0;
+  const cycles =
+    parseFloat(document.getElementById(`cycles${machineId}`)?.value) || 0;
+  if (cavitations > 0 && cycles > 0) {
+    const piecesPerBox =
+      parseInt(document.getElementById(`piecesPerBox${machineId}`)?.value) || 1;
+    const boxesPerPallet =
+      parseInt(document.getElementById(`boxesPerPallet${machineId}`)?.value) ||
+      1;
+    const totalPieces = Math.floor(workMin * cycles * cavitations);
+    const pb = piecesToPalletsBoxes(totalPieces, piecesPerBox, boxesPerPallet);
+    outputText = `${pb.pallets} пал · ${pb.boxes} кор · ${totalPieces} шт`;
+  }
+  return { from, to, periodMin, dtInWindow, workMin, outputText };
+}
+
+function renderReportSummary(summary) {
+  const box = document.getElementById("reportRunSummary");
+  if (!box) return;
+  box.style.display = "flex";
+  const p = document.getElementById("reportRunPeriod");
+  const e = document.getElementById("reportRunEffective");
+  const o = document.getElementById("reportRunOutput");
+  if (p) p.textContent = `${fmtClockTime(summary.from)} → ${fmtClockTime(summary.to)}`;
+  if (e)
+    e.textContent = `${summary.workMin} мин (${summary.periodMin} мин − ${summary.dtInWindow} мин простоев)`;
+  if (o) o.textContent = summary.outputText;
+}
+
 // Загрузить данные отчета
 async function loadReportData(machineId) {
   const reportTitle = document.getElementById("reportTitle");
@@ -3391,8 +3509,10 @@ async function loadReportData(machineId) {
   const reportEmpty = document.getElementById("reportEmpty");
   const tableBody = document.getElementById("reportTableBody");
 
-  // Показать заголовок с номером листа
-  reportTitle.textContent = `📊 Отчет простоев — М-${sheetNumber(machineId)}`;
+  // Показать заголовок с номером листа и изделием
+  const sheet = findSheet(machineId);
+  const product = sheet && sheet.product_name ? ` · ${sheet.product_name}` : "";
+  reportTitle.textContent = `📊 Отчет — М-${sheetNumber(machineId)}${product}`;
 
   // Показать контент
   reportContent.style.display = "block";
@@ -3401,62 +3521,32 @@ async function loadReportData(machineId) {
   try {
     const response = await customFetch(`/api/downtime/machine/${machineId}`);
     const downtimes = await response.json();
-    const runRows = buildRunReportRows(machineId);
+    if (!Array.isArray(downtimes)) throw new Error("bad response");
 
-    if (!downtimes || downtimes.length === 0) {
-      if (runRows) {
-        // Простоёв нет, но лист запускали/останавливали — показываем это
-        tableBody.innerHTML = runRows;
-        reportEmpty.style.display = "none";
-        reportSummary.textContent = "Всего: 0 мин";
-        return;
-      }
-      tableBody.innerHTML = "";
-      reportEmpty.style.display = "block";
-      reportSummary.textContent = "Всего: 0 мин";
-      return;
-    }
+    // Сводка над таблицей (период / эффективно / выпуск)
+    renderReportSummary(buildRunSummary(machineId, downtimes));
 
-    reportEmpty.style.display = "none";
-
-    // Рассчитать общее время
     const totalMinutes = downtimes.reduce(
       (sum, d) => sum + d.duration_minutes,
       0,
     );
-    reportSummary.textContent = `Всего: ${totalMinutes} мин`;
+    reportSummary.textContent = `Простои: ${totalMinutes} мин`;
 
-    // Сформировать таблицу
-    const typeNames = {
-      roller_7: "Замена ролика (7 мин)",
-      roller_15: "Замена ролика (15 мин)",
-      scrap_tape: "Брак ленты / дробилка",
-      breakdown: "Поломка",
-      setup: "Настройка / дробилка",
-      custom: "Произвольный",
-    };
-
-    tableBody.innerHTML =
-      runRows +
-      downtimes
-        .map((d) => {
-        const time = new Date(d.timestamp).toLocaleTimeString("ru-RU", {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        const typeName = typeNames[d.downtime_type] || d.downtime_type;
-        return `
-                    <tr>
-                        <td>${time}</td>
-                        <td>${escapeHtml(typeName)}</td>
-                        <td class="duration-cell">${d.duration_minutes} мин</td>
-                        <td class="note-cell">${escapeHtml(d.note || "")}</td>
-                    </tr>
-                `;
-      })
-      .join("");
+    // Единая хронология: запуск/остановка + простои по времени
+    const rows = reportRowsHtml(buildReportEntries(machineId, downtimes));
+    if (rows) {
+      tableBody.innerHTML = rows;
+      reportEmpty.style.display = "none";
+    } else {
+      tableBody.innerHTML = "";
+      reportEmpty.style.display = "block";
+    }
   } catch (error) {
     console.error("Ошибка загрузки отчета:", error);
+    const box = document.getElementById("reportRunSummary");
+    if (box) box.style.display = "none";
+    tableBody.innerHTML = "";
+    reportSummary.textContent = "Простои: 0 мин";
     reportEmpty.style.display = "block";
     reportEmpty.innerHTML = `
             <div class="empty-icon">⚠️</div>
@@ -3471,55 +3561,41 @@ window.copyDowntimeReport = async function (machineId) {
   try {
     const response = await customFetch(`/api/downtime/machine/${machineId}`);
     const downtimes = await response.json();
+    if (!Array.isArray(downtimes)) throw new Error("bad response");
 
-    const sheet = findSheet(machineId);
-    const runLines = [];
-    if (sheet && sheet.started_at)
-      runLines.push(`Запуск в работу: ${fmtClockTime(new Date(sheet.started_at))}`);
-    if (sheet && sheet.stopped_at)
-      runLines.push(`Остановка: ${fmtClockTime(new Date(sheet.stopped_at))}`);
-
-    if ((!downtimes || downtimes.length === 0) && runLines.length === 0) {
+    const entries = buildReportEntries(machineId, downtimes);
+    if (entries.length === 0) {
       showNotification("Нет записей для копирования", "info");
       return;
     }
 
-    // Формируем текстовый отчёт
+    // Формируем текстовый отчёт (та же структура, что на экране)
     const now = new Date();
     const dateStr = now.toLocaleDateString("ru-RU");
-    const typeNames = {
-      roller_7: "Замена ролика (7 мин)",
-      roller_15: "Замена ролика (15 мин)",
-      scrap_tape: "Брак ленты / дробилка",
-      breakdown: "Поломка",
-      setup: "Настройка / дробилка",
-      custom: "Произвольный",
-    };
+    const summary = buildRunSummary(machineId, downtimes);
+
+    const sheet = findSheet(machineId);
+    const product = sheet && sheet.product_name ? ` · ${sheet.product_name}` : "";
 
     let lines = [];
-    lines.push(`Отчет простоев — М-${sheetNumber(machineId)}`);
+    lines.push(`Отчет — М-${sheetNumber(machineId)}${product}`);
     lines.push(`Дата: ${dateStr}`);
-    lines.push(...runLines);
-    lines.push(`Всего записей: ${(downtimes || []).length}`);
+    lines.push(
+      `Период работы: ${fmtClockTime(summary.from)} → ${fmtClockTime(summary.to)}`,
+    );
+    lines.push(
+      `Эффективно: ${summary.workMin} мин (${summary.periodMin} мин − ${summary.dtInWindow} мин простоев)`,
+    );
+    lines.push(`Выпуск: ${summary.outputText}`);
 
-    const totalMinutes = (downtimes || []).reduce(
+    const totalMinutes = downtimes.reduce(
       (sum, d) => sum + d.duration_minutes,
       0,
     );
-    lines.push(`Общий простои: ${totalMinutes} мин`);
+    lines.push(`Всего простоев: ${totalMinutes} мин`);
     lines.push("");
 
-    (downtimes || []).forEach((d) => {
-      const time = new Date(d.timestamp).toLocaleTimeString("ru-RU", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      const typeName = typeNames[d.downtime_type] || d.downtime_type;
-      lines.push(`${time}  ${typeName}`);
-      if (d.note) {
-        lines.push(`   Примечание: ${d.note}`);
-      }
-    });
+    lines.push(...reportRowsText(entries));
 
     const text = lines.join("\n");
 
@@ -3551,7 +3627,7 @@ window.copyDowntimeReport = async function (machineId) {
       }, 1500);
     }
 
-    showNotification("Отчет простоев скопирован", "success");
+    showNotification("Отчет скопирован", "success");
   } catch (error) {
     console.error("Ошибка копирования:", error);
     showNotification("Ошибка копирования", "error");

@@ -465,12 +465,12 @@
                                 </div>
                             </div>
 
-                            <!-- Отчет простоев (аккордеон) -->
+                            <!-- Отчет листа (аккордеон) -->
                             <div class="downtime-section">
                                 <div class="downtime-section-header">
                                     <span class="downtime-accordion-btn" data-machine="{{ machine.id }}">⏱ Простои▾</span>
-                                    <button class="report-btn" type="button" onclick="openReportTab({{ machine.id }})" title="Открыть отчет по простоям">⏱ Отчет</button>
-                                    <button class="btn-copy-downtime" data-machine="{{ machine.id }}" title="Копировать отчет простыев" onclick="copyDowntimeReport({{ machine.id }})">📋 Копия</button>
+                                    <button class="report-btn" type="button" onclick="openReportTab({{ machine.id }})" title="Открыть отчет листа">📊 Отчет</button>
+                                    <button class="btn-copy-downtime" data-machine="{{ machine.id }}" title="Копировать отчет" onclick="copyDowntimeReport({{ machine.id }})">📋 Копия</button>
                                 </div>
 
                                 <div class="downtime-accordion-content collapsed" id="downtimeAccordion{{ machine.id }}">
@@ -687,11 +687,18 @@
                 </div>
             </div>
 
-            <!-- Отчет по простоям -->
+            <!-- Отчет листа -->
             <div class="tab-content" id="downtime-report">
                 <div class="report-header">
-                    <h2 id="reportTitle">📊 Отчет простоев</h2>
-                    <span class="report-summary-badge" id="reportSummaryBadge">Всего: 0 мин</span>
+                    <h2 id="reportTitle">📊 Отчет</h2>
+                    <span class="report-summary-badge" id="reportSummaryBadge">Простои: 0 мин</span>
+                </div>
+
+                <!-- Сводка листа: период / эффективно / выпуск (справочно) -->
+                <div class="report-run-summary" id="reportRunSummary" style="display: none;">
+                    <div class="report-run-line"><span>Период работы:</span> <b id="reportRunPeriod">—</b></div>
+                    <div class="report-run-line"><span>Эффективно:</span> <b id="reportRunEffective">—</b></div>
+                    <div class="report-run-line"><span>Выпуск:</span> <b id="reportRunOutput">—</b></div>
                 </div>
 
                 <!-- Report table -->
@@ -701,7 +708,7 @@
                             <thead>
                                 <tr>
                                     <th>Время</th>
-                                    <th>Причина простоя</th>
+                                    <th>Событие</th>
                                     <th>Длительность</th>
                                     <th>Примечание</th>
                                 </tr>
