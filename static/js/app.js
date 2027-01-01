@@ -131,6 +131,13 @@ function removeQueuedRequest(key) {
   updateSyncBadge();
 }
 
+/** Есть ли незаписанная правка поля листа (офлайн-очередь) — она новее
+ * любого ответа/кэша сервера, в том числе сброшенное в null значение. */
+function hasQueuedSheetWrite(sheetId, field) {
+  const key = `sheet-${sheetId}-${field}`;
+  return getOfflineQueue().some((q) => q.key === key);
+}
+
 /** Проиграть очередь FIFO — при успехе удаляем, при ошибке оставляем */
 let _replayInProgress = false;
 async function replayOfflineQueue() {
@@ -1177,27 +1184,30 @@ async function setSheetRun(machineId, patch) {
   // Write-through: PATCH ложится в очередь ДО отправки — закрытие приложения
   // или таймаут записи не потеряют запуск/остановку (PATCH идемпотентен,
   // повтор при реплее безопасен). При успехе запись убираем из очереди.
-  const field = Object.keys(patch)[0];
-  const entry = {
+  // Ключ — на КАЖДОЕ поле: иначе зависший в очереди «⏹ Стоп» не перетрётся
+  // записью сброса и при реплее вернёт остановку обратно.
+  const url = `/api/sheets/${machineId}`;
+  const headers = { "Content-Type": "application/json" };
+  const entries = Object.entries(patch).map(([field, value]) => ({
     key: `sheet-${machineId}-${field}`,
-    url: `/api/sheets/${machineId}`,
+    url,
     method: "PATCH",
-    body: patch,
-    headers: { "Content-Type": "application/json" },
+    body: { [field]: value },
+    headers,
     timestamp: Date.now(),
-  };
-  enqueueOfflineRequest(entry);
+  }));
+  entries.forEach(enqueueOfflineRequest);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), WRITE_TIMEOUT_MS);
   try {
-    const response = await fetch(entry.url, {
-      method: entry.method,
-      headers: entry.headers,
-      body: JSON.stringify(entry.body),
+    const response = await fetch(url, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(patch),
       signal: ctrl.signal,
     });
     if (response.ok) {
-      removeQueuedRequest(entry.key);
+      entries.forEach((entry) => removeQueuedRequest(entry.key));
       void replayOfflineQueue(); // заодно продвинуть остальную очередь
     }
   } catch {
@@ -1237,6 +1247,19 @@ async function applyRun(machineId, kind) {
     await setSheetRun(machineId, { stopped_at: isoLocal(when) });
     showNotification(`М-${sheetNumber(machineId)}: остановка в ${fmtClockTime(when)}`, "success");
   }
+}
+
+// Отмена ошибочного «▶ Запуск»/«⏹ Стоп»: null → лист снова работает всю смену.
+function clearSheetRun(machineId) {
+  for (const kind of ["start", "stop"]) {
+    const hoursEl = document.getElementById(`${kind}Hours${machineId}`);
+    const minutesEl = document.getElementById(`${kind}Minutes${machineId}`);
+    if (hoursEl) hoursEl.value = "";
+    if (minutesEl) minutesEl.value = "";
+  }
+  // setSheetRun меняет локальное состояние синхронно (до первого await),
+  // поэтому следующие за ним перерасчёты уже видят сброшенное окно работы.
+  void setSheetRun(machineId, { started_at: null, stopped_at: null });
 }
 
 function wireSheetRun(i) {
@@ -1538,13 +1561,17 @@ async function loadSheets() {
     if (Array.isArray(fresh) && fresh.length > 0) {
       // При «дырявом» интернете SW может отдать устаревший кэш ответа
       // /api/sheets (без запуска/остановки) — не теряем их из локального
-      // состояния (эти поля нигде не сбрасываются в null, так что merge безопасен).
+      // состояния. Исключение: поле правили локально и запись ещё в очереди
+      // (в т.ч. сброс в null) — локальное значение новее кэша, не затираем.
       const known = new Map(sheets.map((s) => [String(s.id), s]));
       fresh.forEach((s) => {
         const old = known.get(String(s.id));
         if (!old) return;
         for (const f of ["started_at", "stopped_at"]) {
-          if (!s[f] && old[f]) s[f] = old[f];
+          // Правка поля ещё в офлайн-очереди → локальное значение новее
+          // ответа/кэша (в т.ч. сброс в null); иначе не теряем запуск/
+          // остановку, если SW отдал устаревший ответ без них.
+          if (hasQueuedSheetWrite(s.id, f) || (!s[f] && old[f])) s[f] = old[f];
         }
       });
       sheets = fresh;
@@ -2033,6 +2060,18 @@ function getRemainingShiftMinutes() {
 }
 
 function resetCalculator(machineId) {
+  // Запуск/остановку тоже сбрасываем (ошибочные «▶»/«⏹»), но спрашиваем:
+  // без подтверждения легко потерять окно работы легитимного листа.
+  const sheet = findSheet(machineId);
+  let runCleared = false;
+  if (sheet && (sheet.started_at || sheet.stopped_at)) {
+    runCleared = confirm(
+      "Сбросить время запуска/остановки листа?\n" +
+        "Иначе время работы листа останется, сбросится только калькулятор.",
+    );
+  }
+  if (runCleared) clearSheetRun(machineId);
+
   clearForm(machineId);
   document.getElementById(`pallets${machineId}`).textContent = "0";
   document.getElementById(`boxes${machineId}`).textContent = "0";
@@ -2040,7 +2079,12 @@ function resetCalculator(machineId) {
   const resultsPanel = document.getElementById(`results${machineId}`);
   if (resultsPanel) resultsPanel.style.display = "none";
   updateAvailableTime(machineId);
-  showNotification("Калькулятор сброшен", "success");
+  showNotification(
+    runCleared
+      ? "Калькулятор сброшен, запуск/остановка сняты"
+      : "Калькулятор сброшен",
+    "success",
+  );
 }
 
 // === Заказ на смену (коробки/пакеты из данных справочника) ===
@@ -3644,6 +3688,35 @@ if ("serviceWorker" in navigator) {
   const hadControllerAtLoad = !!navigator.serviceWorker.controller;
   let swRegistration = null;
 
+  /**
+   * Версия воркера: спрашиваем у самого SW (единое место — CACHE_NAME в sw.js,
+   * дублировать версию в app.js не нужно). Ответ приходит только в порт того
+   * воркера, которому адресован запрос: waiting — новая версия, controller —
+   * текущая. Старый воркер в поле обработчика GET_VERSION не имеет → null.
+   */
+  function askWorkerVersion(worker, timeoutMs = 1200) {
+    return new Promise((resolve) => {
+      if (!worker) return resolve(null);
+      let done = false;
+      const finish = (version) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(version);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (e) =>
+        finish((e.data && e.data.version) || null);
+      channel.port1.onmessageerror = () => finish(null);
+      try {
+        worker.postMessage({ type: "GET_VERSION" }, [channel.port2]);
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
   function showUpdateBanner() {
     if (document.getElementById("updateBanner")) return;
 
@@ -3671,6 +3744,20 @@ if ("serviceWorker" in navigator) {
     banner.appendChild(text);
     banner.appendChild(btn);
     document.body.appendChild(banner);
+
+    // Подписываем версии, когда воркер ответит: «Доступна новая версия v3.60
+    // (сейчас v3.59)». Кнопку не удлиняем — на телефоне баннер узкий.
+    const waiting = swRegistration && swRegistration.waiting;
+    const current = navigator.serviceWorker.controller;
+    Promise.all([askWorkerVersion(current), askWorkerVersion(waiting)]).then(
+      ([from, to]) => {
+        if (!to) return; // воркер не ответил — оставляем нейтральный текст
+        text.textContent =
+          from && from !== to
+            ? `Доступна новая версия ${to} (сейчас ${from})`
+            : `Доступна новая версия ${to}`;
+      },
+    );
   }
 
   window.addEventListener("load", () => {

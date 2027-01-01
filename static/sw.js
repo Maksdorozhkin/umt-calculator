@@ -1,6 +1,8 @@
 // Инкрементируйте версию при КАЖДОМ изменении кода (v1 -> v2 -> v3)
-const CACHE_NAME = "umt-v3.58";
-const STATIC_CACHE = "umt-static-v3.58";
+const CACHE_NAME = "umt-v3.60";
+const STATIC_CACHE = "umt-static-v3.60";
+// Версия для баннера обновления на странице (единое место — из имени кэша)
+const VERSION = CACHE_NAME.replace("umt-", "");
 
 // Сколько ждать сеть, прежде чем отдавать кэш. Без этого «дырявый» интернет
 // (долгий DNS, точка доступа без выхода) вешает загрузку страницы: fetch
@@ -41,8 +43,14 @@ self.addEventListener("install", (event) => {
 // "waiting", пока пользователь не нажмёт «Обновить» в баннере на странице.
 // Иначе на PWA получались циклы тихих перезагрузок и «зависшие» старые версии.
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") {
+  if (!event.data) return;
+  if (event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
+  } else if (event.data.type === "GET_VERSION" && event.ports[0]) {
+    // Страница спрашивает версию воркера (баннер «Доступна новая версия»).
+    // port2 получает только адресат, который прислал запрос: waiting — новую,
+    // active — текущую.
+    event.ports[0].postMessage({ type: "VERSION", version: VERSION });
   }
 });
 
