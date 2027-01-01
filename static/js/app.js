@@ -151,17 +151,26 @@ async function replayOfflineQueue() {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), WRITE_TIMEOUT_MS);
       try {
-        await fetch(entry.url, {
+        const res = await fetch(entry.url, {
           method: entry.method,
           headers: entry.headers,
           body: entry.body ? JSON.stringify(entry.body) : undefined,
           signal: ctrl.signal,
         });
-        // Успех — удаляем, на следующий элемент НЕ переходим (он сдвинулся)
-        queue.splice(i, 1);
-        anySuccess = true;
+        if (res.ok || res.status === 404) {
+          // Успех (или цель удалена — запись больше не нужна) — удаляем,
+          // на следующий элемент НЕ переходим (он сдвинулся).
+          // 404 НЕ бесконечный ретрай: лист/простой уже удалены.
+          queue.splice(i, 1);
+          anySuccess = true;
+        } else {
+          // Настоящий серверный error (400/500/502) — запись НЕ применена.
+          // Оставляем в очереди и останавливаем раунд: иначе запись
+          // «исчезнет», так и не долетев до сервера (FIFO сохраняется).
+          break;
+        }
       } catch {
-        // Ошибка — оставляем в очереди для следующей попытки
+        // Ошибка сети/таймаут — оставляем в очереди для следующей попытки
         break;
       } finally {
         clearTimeout(timer);
