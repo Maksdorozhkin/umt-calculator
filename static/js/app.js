@@ -1138,6 +1138,28 @@ function renderRunState(machineId) {
   const sheet = findSheet(machineId);
   if (tabBtn) tabBtn.classList.toggle("stopped", !!(sheet && sheet.stopped_at));
   if (!sheet) return;
+  // Предзаполнение полей временем, если они пустые (после загрузки листов
+  // или кэшированного HTML — иначе время «теряется» на глазах).
+  const fillRunInputs = (hEl, mEl, iso) => {
+    if (!hEl || !mEl || hEl.value || mEl.value) return;
+    const d = new Date(iso);
+    hEl.value = d.getHours();
+    mEl.value = d.getMinutes();
+  };
+  if (sheet.started_at) {
+    fillRunInputs(
+      document.getElementById(`startHours${machineId}`),
+      document.getElementById(`startMinutes${machineId}`),
+      sheet.started_at,
+    );
+  }
+  if (sheet.stopped_at) {
+    fillRunInputs(
+      document.getElementById(`stopHours${machineId}`),
+      document.getElementById(`stopMinutes${machineId}`),
+      sheet.stopped_at,
+    );
+  }
   if (sheet.started_at) {
     startEl.textContent = `с ${fmtClockTime(new Date(sheet.started_at))}`;
     startEl.classList.add("set");
@@ -1225,24 +1247,6 @@ function wireSheetRun(i) {
   const startBtn = document.querySelector(`.start-btn[data-machine="${i}"]`);
   const stopBtn = document.querySelector(`.stop-btn[data-machine="${i}"]`);
   if (!startBtn || !stopBtn) return;
-
-  const startH = document.getElementById(`startHours${i}`);
-  const startM = document.getElementById(`startMinutes${i}`);
-  const stopH = document.getElementById(`stopHours${i}`);
-  const stopM = document.getElementById(`stopMinutes${i}`);
-
-  // После перезагрузки показываем уже заданное время в полях
-  const sheet = findSheet(i);
-  if (sheet && sheet.started_at && startH && !startH.value && !startM.value) {
-    const d = new Date(sheet.started_at);
-    startH.value = d.getHours();
-    startM.value = d.getMinutes();
-  }
-  if (sheet && sheet.stopped_at && stopH && !stopH.value && !stopM.value) {
-    const d = new Date(sheet.stopped_at);
-    stopH.value = d.getHours();
-    stopM.value = d.getMinutes();
-  }
 
   startBtn.addEventListener("click", () => applyRun(i, "start"));
   stopBtn.addEventListener("click", () => applyRun(i, "stop"));
@@ -1567,6 +1571,9 @@ function syncSheetPanels() {
       updateSheetNumber(sheet.id, sheet.number);
     }
     wireMachine(sheet.id);
+    // Панели могли быть обвязаны ДО прихода листов (wiredMachines не
+    // перевязывает) — подсветку запуска/остановки перерисовываем всегда.
+    renderRunState(sheet.id);
   }
 }
 
